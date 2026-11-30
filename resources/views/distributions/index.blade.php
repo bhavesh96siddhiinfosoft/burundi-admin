@@ -1,6 +1,16 @@
 @extends('layouts.app')
 
 @section('content')
+<style>
+    /* Distributions still Scheduled, each with Set to In progress */
+    #scheduled_list li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 0;
+        border-top: 1px solid rgba(0, 0, 0, .08);
+    }
+</style>
 <div class="page-wrapper">
     <div class="row page-titles">
         <div class="col-md-5 align-self-center">
@@ -21,6 +31,14 @@
         <div class="card pb-4">
             <div class="card-body">
                 <div class="alert alert-danger error_top d-none" role="alert"></div>
+                <div class="alert alert-success success_top d-none" role="alert"></div>
+
+                <!-- Distributions still Scheduled (for example just created in the owner app) -->
+                <div class="alert alert-info d-none" id="scheduled_alert" role="alert">
+                    <div class="font-weight-bold"><i class="fa fa-check-circle"></i> {{ trans('lang.distribution_created_title') }}</div>
+                    <div class="mb-2">{!! trans('lang.distribution_created_text') !!}</div>
+                    <ul class="list-unstyled mb-0" id="scheduled_list"></ul>
+                </div>
 
                 <div class="row mb-3">
                     <div class="col-md-3">
@@ -78,6 +96,10 @@
     $(document).ready(function () {
         loadDistributionFilters();
         loadDistributions();
+        loadScheduledDistributions();
+        $(document).on('click', '.distribution-start', function () {
+            startDistribution($(this).attr('data-id'));
+        });
 
         $('#dist_filter_station, #dist_filter_city, #dist_filter_status, #dist_filter_fuel').on('change', loadDistributions);
         $(document).on('click', '.distribution-delete', function () {
@@ -201,6 +223,66 @@
         }
 
         jQuery("#overlay").hide();
+    }
+
+    /**
+     * "Distribution Created!": every distribution still Scheduled (for example one the owner app just created),
+     * newest first, each with Set to In progress. Hidden when there is none. Not affected by the filters.
+     */
+    async function loadScheduledDistributions() {
+        try {
+            var snapshot = await distributionsRef.where('status', '==', 'scheduled').get();
+            var scheduled = snapshot.docs.map(function (doc) {
+                var data = doc.data();
+                data.id = data.id || doc.id;
+                return data;
+            });
+            scheduled.sort(function (a, b) {
+                var aTime = a.publishedAt && a.publishedAt.toMillis ? a.publishedAt.toMillis() : 0;
+                var bTime = b.publishedAt && b.publishedAt.toMillis ? b.publishedAt.toMillis() : 0;
+                return bTime - aTime;
+            });
+
+            $('#scheduled_list').html(scheduled.map(function (data) {
+                var viewRoute = '{{ route("distributions.view", ":id") }}'.replace(':id', encodeURIComponent(data.id));
+                return '<li><span><a href="' + viewRoute + '"><strong>' + escapeHtml(data.stationName || '') + '</strong></a> &middot; ' +
+                    escapeHtml(data.fuelTypeName || '') + ' &middot; ' +
+                    escapeHtml((data.registeredCount || 0) + ' / ' + (data.totalSpots || 0)) + ' {{ trans("lang.distribution_registered_short") }}' +
+                    (data.publishedAt ? ' &middot; <small>' + escapeHtml(formatFirestoreDate(data.publishedAt)) + '</small>' : '') + '</span>' +
+                    '<button type="button" class="btn btn-sm btn-success ml-2 distribution-start" data-id="' + escapeHtml(data.id) + '">' +
+                    '<i class="fa fa-play"></i> {{ trans("lang.distribution_start_btn") }}</button></li>';
+            }).join(''));
+            $('#scheduled_alert').toggleClass('d-none', scheduled.length === 0);
+            return scheduled;
+        } catch (error) {
+            console.error(error);
+            return [];
+        }
+    }
+
+    // Scheduled straight to In progress, after a confirm; customers are notified as for the normal step (F3, F4)
+    var startRunning = false;
+    async function startDistribution(distributionId) {
+        if (startRunning || !confirm("{{ trans('lang.distribution_start_confirm') }}")) {
+            return;
+        }
+        startRunning = true;
+        $('.error_top, .success_top').addClass('d-none');
+        jQuery("#overlay").show();
+        try {
+            var summary = await changeDistributionStatus(distributionId, 'in_progress', { startFromScheduled: true });
+            $('.success_top').removeClass('d-none').html('<p class="mb-0">' + escapeHtml(
+                "{{ trans('lang.distribution_status_updated') }}".replace(':status', distributionStatusLabel('in_progress')) + ' ' + distributionSummaryText(summary)) + '</p>');
+            if (summary.errors.length) {
+                $('.error_top').removeClass('d-none').html('<p class="mb-0">' + escapeHtml("{{ trans('lang.distribution_notify_errors') }} " + summary.errors.join(', ')) + '</p>');
+            }
+        } catch (error) {
+            console.error(error);
+            $('.error_top').removeClass('d-none').html('<p class="mb-0">' + escapeHtml(error.message) + '</p>');
+        }
+        startRunning = false;
+        await loadScheduledDistributions();
+        loadDistributions();
     }
 
     async function deleteDistributionRow(distributionId) {

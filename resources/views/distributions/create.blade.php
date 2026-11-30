@@ -99,6 +99,17 @@
     var vehicleTypes = {};
     var fuelTypeNames = {};
     var saving = false;
+    // Scheduled to Distribution in progress; completed and cancelled ones are closed
+    var OPEN_DISTRIBUTION_STATUSES = ['scheduled', 'being_supplied', 'supplied', 'ready', 'in_progress'];
+
+    // The station's open distribution, read again just before saving (another admin or the owner app may have made one)
+    async function stationOpenDistribution(ownerId) {
+        var snapshot = await database.collection('distributions').where('ownerId', '==', ownerId).get();
+        var open = snapshot.docs.map(function (doc) { return doc.data(); }).find(function (data) {
+            return OPEN_DISTRIBUTION_STATUSES.indexOf(data.status || 'scheduled') !== -1;
+        });
+        return open || null;
+    }
 
     $(document).ready(async function () {
         $('#dist_station').on('change', renderStationFuels);
@@ -110,8 +121,18 @@
             var results = await Promise.all([
                 database.collection('users').where('role', '==', 'owner').get(),
                 database.collection('vehicle_type').where('enable', '==', true).get(),
-                database.collection('fuel_type').get()
+                database.collection('fuel_type').get(),
+                database.collection('distributions').where('status', 'in', OPEN_DISTRIBUTION_STATUSES).get()
             ]);
+
+            // One open distribution per station: the stations that have one can't be chosen
+            var openStatusByOwner = {};
+            results[3].forEach(function (doc) {
+                var data = doc.data();
+                if (data.ownerId && !openStatusByOwner[data.ownerId]) {
+                    openStatusByOwner[data.ownerId] = data.status;
+                }
+            });
 
             var stationIds = [];
             results[0].forEach(function (doc) {
@@ -127,7 +148,13 @@
             });
             var stationHtml = '<option value="">{{ trans("lang.distribution_select_station") }}</option>';
             stationIds.forEach(function (id) {
-                stationHtml += '<option value="' + escapeHtml(id) + '">' + escapeHtml(owners[id].fuelStationName || owners[id].fullName || id) + '</option>';
+                var name = owners[id].fuelStationName || owners[id].fullName || id;
+                if (openStatusByOwner[id]) {
+                    stationHtml += '<option value="' + escapeHtml(id) + '" disabled>' + escapeHtml(name + ' (' +
+                        "{{ trans('lang.distribution_station_has_open') }}".replace(':status', distributionStatusLabel(openStatusByOwner[id])) + ')') + '</option>';
+                } else {
+                    stationHtml += '<option value="' + escapeHtml(id) + '">' + escapeHtml(name) + '</option>';
+                }
             });
             // Hundreds of stations: searchable, as the other long selects of the panel
             $('#dist_station').html(stationHtml).select2({ width: '100%' });
@@ -214,6 +241,16 @@
         saving = true;
         jQuery("#overlay").show();
         try {
+            // A new distribution only once the station's last one is completed or cancelled
+            var openDistribution = await stationOpenDistribution(ownerId);
+            if (openDistribution) {
+                jQuery("#overlay").hide();
+                saving = false;
+                return showError("{{ trans('lang.distribution_station_open_error') }}"
+                    .replace(':station', function () { return owner.fuelStationName || owner.fullName || ''; })
+                    .replace(':status', distributionStatusLabel(openDistribution.status || 'scheduled')));
+            }
+
             var citySnapshot = await database.collection('cities').doc(owner.cityId).get();
             var city = citySnapshot.exists ? citySnapshot.data() : {};
             var distributionRef = database.collection('distributions').doc();

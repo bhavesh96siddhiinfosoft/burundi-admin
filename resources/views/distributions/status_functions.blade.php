@@ -112,11 +112,14 @@
 
     /**
      * F2 + F3 + F4. Moves a distribution to newStatus (the next status, or 'cancelled').
+     * options.startFromScheduled: Scheduled straight to In progress (the "Distribution Created!" alert of the list),
+     * skipping the middle steps; any other status is refused.
      * The status is checked again inside the transaction, so two admins can't skip a step.
      * Notifications run after the status is saved: a failed push never undoes the change.
      * Returns a summary of what was sent; throws when the status change itself is refused.
      */
-    async function changeDistributionStatus(distributionId, newStatus) {
+    async function changeDistributionStatus(distributionId, newStatus, options) {
+        options = options || {};
         var distributionRef = database.collection('distributions').doc(distributionId);
         var distribution = null;
 
@@ -131,6 +134,10 @@
             if (newStatus === 'cancelled') {
                 if (!distributionCanCancel(currentStatus)) {
                     throw new Error("{{ trans('lang.distribution_final_status_error') }}".replace(':status', distributionStatusLabel(currentStatus)));
+                }
+            } else if (options.startFromScheduled && newStatus === 'in_progress') {
+                if (currentStatus !== 'scheduled') {
+                    throw new Error("{{ trans('lang.distribution_status_changed_error') }}".replace(':status', distributionStatusLabel(currentStatus)));
                 }
             } else if (distributionNextStatus(currentStatus) !== newStatus) {
                 throw new Error("{{ trans('lang.distribution_status_changed_error') }}".replace(':status', distributionStatusLabel(currentStatus)));

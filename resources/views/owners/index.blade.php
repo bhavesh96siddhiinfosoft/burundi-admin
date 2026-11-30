@@ -4,6 +4,29 @@
     @php
         $type = 'all';
     @endphp
+    <style>
+        /* IsBooking on: where the station's distribution stands (required / created / in progress) */
+        #example24 .owner-booking-state {
+            display: block;
+        }
+        .owner-booking-label {
+            display: block;
+            width: fit-content;
+            margin-top: 6px;
+            white-space: normal;
+            text-align: left;
+            max-width: 280px;
+            line-height: 1.4;
+            animation: owner-booking-blink 1.2s ease-in-out infinite;
+        }
+        @keyframes owner-booking-blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: .25; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .owner-booking-label { animation: none; }
+        }
+    </style>
     <div class="page-wrapper">
 
         <div class="row page-titles">
@@ -184,6 +207,7 @@
             append_list = document.getElementById('append_list1');
             append_list.innerHTML = '';
             ref.get().then(async function(snapshots) {
+                await loadOpenDistributionOwners();
                 html = '';
                 if (snapshots.docs.length > 0) {
                     html = await buildHTML(snapshots);
@@ -211,6 +235,43 @@
             });
         });
 
+
+        // The stations' open distributions (Scheduled to Distribution in progress): 'in_progress' when one of
+        // them is in progress, 'created' otherwise. Completed and cancelled ones do not count.
+        var openDistributionOwners = {};
+        async function loadOpenDistributionOwners() {
+            try {
+                var snapshot = await database.collection('distributions')
+                    .where('status', 'in', ['scheduled', 'being_supplied', 'supplied', 'ready', 'in_progress']).get();
+                snapshot.forEach(function(doc) {
+                    var ownerId = doc.data().ownerId;
+                    if (ownerId && openDistributionOwners[ownerId] !== 'in_progress') {
+                        openDistributionOwners[ownerId] = doc.data().status === 'in_progress' ? 'in_progress' : 'created';
+                    }
+                });
+            } catch (error) {
+                console.error(error);
+            }
+        }
+
+        // While IsBooking is on, the same three messages as the owner app (none while it is off)
+        var BOOKING_LABELS = {
+            required: { badge: 'badge-danger', icon: 'fa-exclamation-triangle', text: "{{ trans('lang.fuel_distribution_required') }}" },
+            created: { badge: 'badge-info', icon: 'fa-check-circle', text: "{{ trans('lang.fuel_distribution_created_move') }}" },
+            in_progress: { badge: 'badge-warning', icon: 'fa-play-circle', text: "{{ trans('lang.fuel_distribution_in_progress') }}" }
+        };
+
+        function ownerBookingState(ownerId, isBooking) {
+            if (!isBooking) {
+                return null;
+            }
+            return openDistributionOwners[ownerId] || 'required';
+        }
+
+        function bookingLabelHtml(state) {
+            var label = BOOKING_LABELS[state];
+            return label ? '<sup class="badge ' + label.badge + ' owner-booking-label" data-state="' + state + '"><i class="fa ' + label.icon + '"></i> ' + label.text + '</sup>' : '';
+        }
 
         async function buildHTML(snapshots) {
             var html = '';
@@ -240,11 +301,13 @@
             } else {
                 html = html + '<td><img class="rounded" style="width:50px" src="' + val.profilePic + '" alt="image"></td>';
             }
+            // Blinking under the name while IsBooking is on: distribution required / created / in progress
+            var bookingLabelSpan = '<span class="owner-booking-state">' + bookingLabelHtml(ownerBookingState(id, val.IsBooking === true)) + '</span>';
             if (val.documentApproved) {
-                html = html + '<td><a href="' + route1 + '">' + val.fullName + '<sup class="badge badge-success ml-2"><i class="fa fa-check"></i> {{ trans('lang.verified') }}</sup></a></td>';
+                html = html + '<td><a href="' + route1 + '">' + val.fullName + '<sup class="badge badge-success ml-2"><i class="fa fa-check"></i> {{ trans('lang.verified') }}</sup></a>' + bookingLabelSpan + '</td>';
 
             } else {
-                html = html + '<td><a href="' + route1 + '">' + val.fullName + '</a></td>';
+                html = html + '<td><a href="' + route1 + '">' + val.fullName + '</a>' + bookingLabelSpan + '</td>';
 
             }
             html = html + '<td>' + '+' + (val.countryCode.includes('+') ? val.countryCode.slice(1) : val.countryCode) + '-' + val.mobileNumber + '</td>';
@@ -332,6 +395,7 @@
                 'IsBooking': isBooking
             }).then(function() {
                 logFirebaseActivity('#' + ownerId + ' {{ trans("lang.owners") }} : {{ trans("lang.is_booking") }} ' + (isBooking ? 'true' : 'false'));
+                checkbox.closest('tr').find('.owner-booking-state').html(bookingLabelHtml(ownerBookingState(ownerId, isBooking)));
             }).catch(function(error) {
                 console.error(error);
                 checkbox.prop('checked', !isBooking);
