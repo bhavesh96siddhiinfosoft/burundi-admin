@@ -77,6 +77,7 @@
                                             <th>{{ trans('lang.last_fuel_allocated') }}</th>
                                             <th>{{ trans('lang.fuel_quota') }}</th>
                                             <th>{{ trans('lang.document_verification') }}</th>
+                                            <th>{{ trans('lang.is_booking') }}</th>
                                             <th>{{ trans('lang.actions') }}</th>
 
                                         </tr>
@@ -198,7 +199,7 @@
                     ],
                     columnDefs: [{
                         orderable: false,
-                        targets: (checkDeletePermission) ? [0, 1, 6, 7, 8] : [0, 5, 6, 7]
+                        targets: (checkDeletePermission) ? [0, 1, 6, 7, 8, 9] : [0, 5, 6, 7, 8]
                     }, ],
                     "language": {
                         "zeroRecords": "{{ trans('lang.no_record_found') }}",
@@ -303,6 +304,9 @@
                 html = html + '<td class="action-btn"><a href="javascript:void(0)" class="btn btn-primary btn-sm" name="show-documents" data-verified="false" id="' + val.id + '">{{ trans('lang.verify_document') }}</a></td>';
 
             }
+            // IsBooking: on only when the owner document has IsBooking == true (a station without the field is off)
+            html = html + '<td><label class="switch"><input type="checkbox" class="owner-is-booking" data-id="' + id + '"' + (val.IsBooking === true ? ' checked' : '') +
+                '><span class="slider round"></span></label></td>';
             var receiptsRoute = '{{ route('owners.fuelReceipts', ':id') }}'.replace(':id', id);
             html = html + '<td class="action-btn"><a href="' + route1 + '"><i class="fa fa-edit"></i></a>';
             html = html + '<a href="' + receiptsRoute + '" title="{{ trans('lang.fuel_receiving_history') }}"><i class="fa fa-history"></i></a>';
@@ -316,6 +320,25 @@
 
         $("#is_active").click(function() {
             $("#example24 .is_open").prop('checked', $(this).prop('checked'));
+        });
+
+        // IsBooking switch: saved at once as true / false on users/{ownerId}; put back if the save fails
+        $(document).on('change', '.owner-is-booking', function() {
+            var checkbox = $(this);
+            var ownerId = checkbox.attr('data-id');
+            var isBooking = checkbox.is(':checked');
+            checkbox.prop('disabled', true);
+            database.collection('users').doc(ownerId).update({
+                'IsBooking': isBooking
+            }).then(function() {
+                logFirebaseActivity('#' + ownerId + ' {{ trans("lang.owners") }} : {{ trans("lang.is_booking") }} ' + (isBooking ? 'true' : 'false'));
+            }).catch(function(error) {
+                console.error(error);
+                checkbox.prop('checked', !isBooking);
+                alert(error.message);
+            }).finally(function() {
+                checkbox.prop('disabled', false);
+            });
         });
         $("#deleteAll").click(function() {
             if ($('#example24 .is_open:checked').length) {

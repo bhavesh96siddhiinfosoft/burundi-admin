@@ -550,6 +550,7 @@ return [
     'all_employee'=>'All Employee',
     'fuel_transaction_report'=>'Fuel Transaction Report',
     'document_verification'=>'Document Verification',
+    'is_booking' => 'IsBooking',
     'verify_document'=>'Verify Document',
     'last_fuel_allocated'=>'Last Fuel Allocated',
     'fuel_quota_settings'=>'Fuel Quota Setting',
