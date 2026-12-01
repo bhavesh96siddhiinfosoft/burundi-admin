@@ -107,6 +107,9 @@
                             </li>
                         </ul>
 
+                        <div id="dist_hidden_isbooking" class="alert alert-warning d-none">
+                            <i class="fa fa-eye-slash"></i> {{ trans('lang.distribution_hidden_isbooking_off_detail') }}
+                        </div>
                         <div id="dist_stock_empty" class="alert alert-info d-none">
                             {{ trans('lang.distribution_stock_empty_note') }}
                         </div>
@@ -432,6 +435,25 @@
         $('#dist_next_btn').prop('disabled', statusChangeRunning);
 
         renderEditForm(data, status);
+        renderBookingVisibility(data, status);
+    }
+
+    // The customer app shows only stations with IsBooking on: warn while an open distribution's station has it off
+    var ownerBookingPromise = null;
+    function renderBookingVisibility(data, status) {
+        if (!ownerBookingPromise) {
+            ownerBookingPromise = data.ownerId
+                ? database.collection('users').doc(data.ownerId).get().then(function (snapshot) {
+                    return snapshot.exists && snapshot.data().IsBooking === true;
+                }).catch(function (error) {
+                    console.error(error);
+                    return true;
+                })
+                : Promise.resolve(true);
+        }
+        ownerBookingPromise.then(function (isBooking) {
+            $('#dist_hidden_isbooking').toggleClass('d-none', isBooking || !distributionCanCancel(status));
+        });
     }
 
     function renderRegistrations(registrations) {

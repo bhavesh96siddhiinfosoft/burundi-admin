@@ -31,6 +31,7 @@
                                     <select id="dist_station" class="form-control">
                                         <option value="">{{ trans('lang.distribution_select_station') }}</option>
                                     </select>
+                                    <div class="form-text text-muted">{{ trans('lang.distribution_station_help') }}</div>
                                 </div>
                             </div>
 
@@ -143,15 +144,28 @@
                 owners[doc.id] = owner;
                 stationIds.push(doc.id);
             });
+            // Why a station can't be chosen: IsBooking off (customers would not see it), or an open distribution
+            var blockedReasons = function (id) {
+                var reasons = [];
+                if (owners[id].IsBooking !== true) {
+                    reasons.push("{{ trans('lang.distribution_station_isbooking_off') }}");
+                }
+                if (openStatusByOwner[id]) {
+                    reasons.push("{{ trans('lang.distribution_station_has_open') }}".replace(':status', distributionStatusLabel(openStatusByOwner[id])));
+                }
+                return reasons;
+            };
+            // The stations that can be chosen first, then the others, each by name
             stationIds.sort(function (a, b) {
-                return (owners[a].fuelStationName || '').localeCompare(owners[b].fuelStationName || '');
+                return (blockedReasons(a).length ? 1 : 0) - (blockedReasons(b).length ? 1 : 0) ||
+                    String(owners[a].fuelStationName || '').trim().localeCompare(String(owners[b].fuelStationName || '').trim());
             });
             var stationHtml = '<option value="">{{ trans("lang.distribution_select_station") }}</option>';
             stationIds.forEach(function (id) {
                 var name = owners[id].fuelStationName || owners[id].fullName || id;
-                if (openStatusByOwner[id]) {
-                    stationHtml += '<option value="' + escapeHtml(id) + '" disabled>' + escapeHtml(name + ' (' +
-                        "{{ trans('lang.distribution_station_has_open') }}".replace(':status', distributionStatusLabel(openStatusByOwner[id])) + ')') + '</option>';
+                var reasons = blockedReasons(id);
+                if (reasons.length) {
+                    stationHtml += '<option value="' + escapeHtml(id) + '" disabled>' + escapeHtml(name + ' (' + reasons.join(', ') + ')') + '</option>';
                 } else {
                     stationHtml += '<option value="' + escapeHtml(id) + '">' + escapeHtml(name) + '</option>';
                 }
@@ -241,6 +255,15 @@
         saving = true;
         jQuery("#overlay").show();
         try {
+            // IsBooking may have been switched off since the page loaded: customers only see stations with it on
+            var ownerSnapshot = await database.collection('users').doc(ownerId).get();
+            if (!ownerSnapshot.exists || ownerSnapshot.data().IsBooking !== true) {
+                jQuery("#overlay").hide();
+                saving = false;
+                return showError("{{ trans('lang.distribution_station_isbooking_error') }}"
+                    .replace(':station', function () { return owner.fuelStationName || owner.fullName || ''; }));
+            }
+
             // A new distribution only once the station's last one is completed or cancelled
             var openDistribution = await stationOpenDistribution(ownerId);
             if (openDistribution) {

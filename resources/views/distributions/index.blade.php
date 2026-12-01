@@ -149,6 +149,32 @@
 
     var distributionLoadSequence = 0;
 
+    // Stations with IsBooking on (Owners list): the customer app shows only these, so an open distribution
+    // at any other station is not visible to customers. Read once per page load.
+    var bookingStationsPromise = null;
+    function loadBookingStations() {
+        if (!bookingStationsPromise) {
+            bookingStationsPromise = database.collection('users').where('IsBooking', '==', true).get().then(function (snapshot) {
+                var stations = {};
+                snapshot.forEach(function (doc) {
+                    stations[doc.id] = true;
+                });
+                return stations;
+            }).catch(function (error) {
+                console.error(error);
+                return null;
+            });
+        }
+        return bookingStationsPromise;
+    }
+
+    function hiddenFromCustomersHtml(data, bookingStations) {
+        if (!bookingStations || !distributionCanCancel(data.status) || bookingStations[data.ownerId]) {
+            return '';
+        }
+        return '<span class="badge badge-warning distribution-hidden"><i class="fa fa-eye-slash"></i> {{ trans("lang.distribution_hidden_isbooking_off") }}</span>';
+    }
+
     async function loadDistributions() {
         var loadSequence = ++distributionLoadSequence;
         jQuery("#overlay").show();
@@ -167,7 +193,9 @@
             } else if (cityId) {
                 query = query.where('cityId', '==', cityId);
             }
-            var snapshot = await query.get();
+            var loaded = await Promise.all([query.get(), loadBookingStations()]);
+            var snapshot = loaded[0];
+            var bookingStations = loaded[1];
 
             var distributions = snapshot.docs.map(function (doc) {
                 var data = doc.data();
@@ -201,7 +229,8 @@
 
                 html += '<tr>' +
                     '<td><a href="' + viewRoute + '">' + escapeHtml(data.stationName || '') + '</a>' +
-                    (data.cityName ? '<br><small class="text-muted">' + escapeHtml(data.cityName) + '</small>' : '') + '</td>' +
+                    (data.cityName ? '<br><small class="text-muted">' + escapeHtml(data.cityName) + '</small>' : '') +
+                    (hiddenFromCustomersHtml(data, bookingStations) ? '<br>' + hiddenFromCustomersHtml(data, bookingStations) : '') + '</td>' +
                     '<td>' + escapeHtml(data.fuelTypeName || '') + '</td>' +
                     '<td>' + distributionStatusBadge(data.status) + '</td>' +
                     '<td>' + escapeHtml(data.registeredCount || 0) + ' / ' + escapeHtml(data.totalSpots || 0) + '</td>' +
@@ -231,7 +260,9 @@
      */
     async function loadScheduledDistributions() {
         try {
-            var snapshot = await distributionsRef.where('status', '==', 'scheduled').get();
+            var loaded = await Promise.all([distributionsRef.where('status', '==', 'scheduled').get(), loadBookingStations()]);
+            var snapshot = loaded[0];
+            var bookingStations = loaded[1];
             var scheduled = snapshot.docs.map(function (doc) {
                 var data = doc.data();
                 data.id = data.id || doc.id;
@@ -248,7 +279,8 @@
                 return '<li><span><a href="' + viewRoute + '"><strong>' + escapeHtml(data.stationName || '') + '</strong></a> &middot; ' +
                     escapeHtml(data.fuelTypeName || '') + ' &middot; ' +
                     escapeHtml((data.registeredCount || 0) + ' / ' + (data.totalSpots || 0)) + ' {{ trans("lang.distribution_registered_short") }}' +
-                    (data.publishedAt ? ' &middot; <small>' + escapeHtml(formatFirestoreDate(data.publishedAt)) + '</small>' : '') + '</span>' +
+                    (data.publishedAt ? ' &middot; <small>' + escapeHtml(formatFirestoreDate(data.publishedAt)) + '</small>' : '') +
+                    (hiddenFromCustomersHtml(data, bookingStations) ? ' ' + hiddenFromCustomersHtml(data, bookingStations) : '') + '</span>' +
                     '<button type="button" class="btn btn-sm btn-success ml-2 distribution-start" data-id="' + escapeHtml(data.id) + '">' +
                     '<i class="fa fa-play"></i> {{ trans("lang.distribution_start_btn") }}</button></li>';
             }).join(''));
