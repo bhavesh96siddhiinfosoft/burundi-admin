@@ -161,6 +161,16 @@
             </div>
         </div>
 
+        <!-- Customers still waiting for this fuel at this station (F7) -->
+        <div class="alert alert-warning d-none" id="dist_waiting">
+            <div class="d-flex justify-content-between align-items-center">
+                <span><i class="fa fa-users"></i> <span id="dist_waiting_text"></span></span>
+                <button type="button" class="btn btn-sm btn-primary ml-2" id="dist_import_btn">
+                    <i class="fa fa-user-plus"></i> {{ trans('lang.waitlist_import_btn') }}
+                </button>
+            </div>
+        </div>
+
         <!-- Registered customers -->
         <div class="card shadow-sm mb-4">
             <div class="card-header bg-light">
@@ -196,6 +206,7 @@
 
 @section('scripts')
 @include('distributions.status_functions')
+@include('distributions.waitlist_functions')
 <script>
     var database = firebase.firestore();
     var distributionId = "{{ $id }}";
@@ -262,6 +273,8 @@
         });
 
         $('#dist_edit_save').on('click', saveDistributionEdit);
+        $('#dist_import_btn').on('click', runWaitingImport);
+        showCreatedMessage();
 
         $('#dist_delete_btn').on('click', async function () {
             if (!confirm("{{ trans('lang.distribution_delete_confirm') }}")) return;
@@ -436,6 +449,72 @@
 
         renderEditForm(data, status);
         renderBookingVisibility(data, status);
+        renderWaiting(data, status);
+    }
+
+    // What the Create page did (the waiting-list import), shown once
+    function showCreatedMessage() {
+        var key = 'distribution_message_' + distributionId;
+        var message = null;
+        try {
+            message = JSON.parse(sessionStorage.getItem(key));
+            sessionStorage.removeItem(key);
+        } catch (error) {
+            console.error(error);
+        }
+        if (message && message.success) {
+            $('.success_top').removeClass('d-none').html('<p class="mb-0">' + escapeHtml(message.success) + '</p>');
+        }
+        if (message && message.error) {
+            showError(message.error);
+        }
+    }
+
+    // Live: customers still waiting for this station and fuel, while the distribution is open and has spots
+    var waitingCount = 0;
+    var waitingListening = false;
+    function renderWaiting(data, status) {
+        if (!waitingListening && data.ownerId && data.fuelTypeId) {
+            waitingListening = true;
+            waitlistEntriesQuery(waitlistId(data.ownerId, data.fuelTypeId)).onSnapshot(function (snapshot) {
+                waitingCount = snapshot.docs.length;
+                if (currentDistribution) {
+                    renderWaiting(currentDistribution, currentDistribution.status || 'scheduled');
+                }
+            }, function (error) {
+                console.error(error);
+            });
+        }
+        var spotsLeft = (parseInt(data.totalSpots, 10) || 0) - (parseInt(data.registeredCount, 10) || 0);
+        $('#dist_waiting_text').text("{{ trans('lang.waitlist_waiting_here') }}".replace(':count', waitingCount));
+        $('#dist_waiting').toggleClass('d-none', !(waitingCount > 0 && spotsLeft > 0 && distributionCanCancel(status)));
+    }
+
+    // The import again (after a failed one, or for a distribution made before the panel could import)
+    var importRunning = false;
+    async function runWaitingImport() {
+        if (importRunning || !confirm("{{ trans('lang.waitlist_import_confirm') }}")) {
+            return;
+        }
+        importRunning = true;
+        hideMessages();
+        $('#dist_import_btn').prop('disabled', true);
+        jQuery("#overlay").show();
+        try {
+            var summary = await importWaitingList(distributionId);
+            $('.success_top').removeClass('d-none').html('<p class="mb-0">' +
+                escapeHtml(waitlistSummaryText(summary) || "{{ trans('lang.waitlist_nobody') }}") + '</p>');
+            if (summary.errors.length) {
+                showError("{{ trans('lang.waitlist_notify_errors') }} " + summary.errors.join(', '));
+            }
+            window.scrollTo(0, 0);
+        } catch (error) {
+            console.error(error);
+            showError(error.message);
+        }
+        jQuery("#overlay").hide();
+        importRunning = false;
+        $('#dist_import_btn').prop('disabled', false);
     }
 
     // The customer app shows only stations with IsBooking on: warn while an open distribution's station has it off

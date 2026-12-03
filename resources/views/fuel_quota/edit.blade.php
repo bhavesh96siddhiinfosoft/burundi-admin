@@ -79,7 +79,7 @@
 @endsection
 
 @section('scripts')
-
+@include('fuel_quota.quota_functions')
 
 <script>
 
@@ -90,9 +90,7 @@
 
         var database = firebase.firestore();
         var ref = database.collection('settings').doc('fuelQuota');
-        var availablePetrol = '';
-        var availableDiesel = '';
-        var availableOther = '';
+        var loadedTotals = {};
         $(document).ready(function () {
 
             ref.get().then(async function (snapshots) {
@@ -100,6 +98,7 @@
                 $(".total_petrol").val(settingData.petrol.total);
                 $(".total_diesel").val(settingData.diesel.total);
                 $(".total_other").val(settingData.other.total);
+                loadedTotals = { petrol: settingData.petrol.total, diesel: settingData.diesel.total, other: settingData.other.total };
             });
 
             $(".edit_fuel_quota_btn").click(function () {
@@ -123,27 +122,28 @@
                     $(".error_top").append("<p>{{trans('lang.enter_other_error')}}</p>");
                     window.scrollTo(0, 0);
                 } else {
+                    // Reset (available back to the total) only for the fuels whose total was changed; when none was,
+                    // the admin may reset all three
+                    var entered = { petrol: totalPetrol, diesel: totalDiesel, other: totalOther };
+                    var fuels = quotaChangedFuels(loadedTotals, entered);
+                    if (!fuels.length) {
+                        if (!confirm("{{ trans('lang.fuel_quota_reset_all_confirm') }}")) {
+                            return;
+                        }
+                        fuels = QUOTA_FUELS.slice();
+                    }
                     jQuery("#overlay").show();
-
-                    database.collection('settings').doc('fuelQuota').update({
-                        'petrol': { 'name': 'petrol', 'total': totalPetrol, 'available': totalPetrol },
-                        'diesel': { 'name': 'diesel', 'total': totalDiesel, 'available': totalDiesel },
-                        'other': { 'name': 'other', 'total': totalOther, 'available': totalOther },
-                    }).then(async function (result) {
-                        var id = database.collection('tmp').doc().id;
-                        await database.collection('fuel_reset_transaction').doc(id).set({
-                            'petrol': { 'newAdded': '', 'total': totalPetrol, 'available': totalPetrol },
-                            'diesel': { 'newAdded': '', 'total': totalDiesel, 'available': totalDiesel },
-                            'other': { 'newAdded': '', 'total': totalOther, 'available': totalOther },
-                            'date': firebase.firestore.FieldValue.serverTimestamp(),
-                            'type': 'reset'
-                        })
+                    saveFuelQuota(fuels, loadedTotals, 'reset', function (fuel) {
+                        return { total: entered[fuel], available: entered[fuel] };
+                    }, function () {
+                        return '';
+                    }).then(function () {
                         logFirebaseActivity("{{trans('lang.fuel_quota')}} {{trans('lang.updated')}}");
                         window.location.href = '{{ url("settings/fuel-quota")}}';
-
+                    }).catch(function (error) {
+                        console.error(error);
+                        showQuotaError(error.message);
                     });
-
-
                 }
             });
         })

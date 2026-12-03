@@ -66,6 +66,12 @@ $role_has_permission = App\Models\Permission::where('role_id', $user->role_id)->
                     <span class="hide-menu">{{trans('lang.distributions')}}</span>
                 </a>
             </li>
+            <li>
+                <a href="{!! url('waiting-lists') !!}" class="waves-effect waves-dark">
+                    <i class="mdi mdi-format-list-numbers"></i>
+                    <span class="hide-menu">{{trans('lang.waiting_lists')}}</span>
+                </a>
+            </li>
         @endif
         @if(
     in_array('admins', $role_has_permission) || in_array('roles', $role_has_permission) || in_array('customers', $role_has_permission) || in_array('approve_customers', $role_has_permission) ||

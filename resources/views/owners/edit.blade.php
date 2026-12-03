@@ -239,6 +239,8 @@
         var lastPetrolCapacity = '';
         var lastDieselCapacity = '';
         var lastOtherCapacity = '';
+        // The station's fuels as loaded, to know on save which ones the admin changed
+        var loadedFuel = [];
         $('.phone_code').select2();
         var fueltypeRef = database.collection('fuel_type').where('enable', '==', true);
         var allocatedPetrolDate = '';
@@ -387,6 +389,7 @@
               
                 allocatedFuelDate = user.allocatedFuelDate;
 
+                loadedFuel = JSON.parse(JSON.stringify(user.fuel || []));
                 user.fuel.forEach(element => {
                     $('#' + element.name).prop('checked', true);
                     $('#' + element.name + '_capacity').val(element.totalFuelQuota);
@@ -465,8 +468,8 @@
                 }
 
                 var selectedCheckbox = false;
-                var fuel = [];
-                var fuelReceipts = [];
+                var fuelEntries = [];
+                var formFuelTypeIds = [];
                 var checkCapacityGreaterCount = 0;
                 var checkEmptyCapacityValCount = 0;
                 const updateData = {};
@@ -475,6 +478,7 @@
                     var value = checkbox.val();
                     var fuelTypeId = $(this).attr('data-id');
                     var capacityFieldClass = '.' + value + '_capacity';
+                    formFuelTypeIds.push(fuelTypeId);
                     if (checkbox.is(':checked')) {
                         selectedCheckbox = true;
                         var capacityVal = $('#' + value + '_capacity').val();
@@ -486,80 +490,24 @@
                             checkCapacityGreaterCount++;
                         } else {
                         
-                            var fuelObj = {
-                                'availableFuelQuota': $('#' + value + '_available_capacity').val(),
-                                'fuelTypeId': fuelTypeId,
-                                'fuelCapacity': ownerCapacity == '' ? capacityVal : ownerCapacity,
-                                'name': value,
-                                'totalFuelQuota': capacityVal
+                            // The stock itself is read again in the transaction on save (saveOwner)
+                            var isNewAllocation = (value == "Petrol" && parseInt(lastPetrolCapacity) !== parseInt(capacityVal)) ||
+                                (value == 'Diesel' && parseInt(lastDieselCapacity) !== parseInt(capacityVal)) ||
+                                (value == 'Other' && parseInt(lastOtherCapacity) !== parseInt(capacityVal));
+                            fuelEntries.push({
+                                fuelTypeId: fuelTypeId,
+                                name: value,
+                                total: capacityVal,
+                                capacity: ownerCapacity,
+                                isNewAllocation: isNewAllocation
+                            });
+                            if (isNewAllocation) {
+                                updateData['allocated' + value + 'Date'] = firebase.firestore.FieldValue.serverTimestamp();
                             }
-                            var isNewAllocation = false;
-
-                            if (value == "Petrol" && parseInt(lastPetrolCapacity) !== parseInt(capacityVal)) {
-                                isNewAllocation = true;
-                                var remaining = $('#Petrol_available_capacity').val();
-                                updateData['allocatedPetrolDate'] = firebase.firestore.FieldValue.serverTimestamp();
-                                //fuelObj.availableFuelQuota = capacityVal;
-                                var fuelObj={
-                                    'availableFuelQuota': capacityVal,
-                                    'fuelTypeId': fuelTypeId,
-                                    'fuelCapacity': ownerCapacity,
-                                    'name': value,
-                                    'totalFuelQuota': capacityVal,
-                                }
-                                await addResetHistory(lastPetrolCapacity, capacityVal, remaining, 'Petrol');
-
-                            } else if (value == 'Diesel' && parseInt(lastDieselCapacity) !== parseInt(capacityVal)) {
-                                isNewAllocation = true;
-                                updateData['allocatedDieselDate'] = firebase.firestore.FieldValue.serverTimestamp();
-                                var remaining = $('#Diesel_available_capacity').val();
-                                //fuelObj.availableFuelQuota = capacityVal;
-                                var fuelObj={
-                                    'availableFuelQuota': capacityVal,
-                                    'fuelTypeId': fuelTypeId,
-                                    'fuelCapacity': ownerCapacity,
-                                    'name': value,
-                                    'totalFuelQuota': capacityVal,
-
-                                }
-                                await addResetHistory(lastDieselCapacity, capacityVal, remaining, 'Diesel');
-
-                            } else if (value == 'Other' && parseInt(lastOtherCapacity) !== parseInt(capacityVal)) {
-                                isNewAllocation = true;
-                                var remaining = $('#Other_available_capacity').val();
-                                updateData['allocatedOtherDate'] = firebase.firestore.FieldValue.serverTimestamp();
-                                //fuelObj.availableFuelQuota = capacityVal;
-                                var fuelObj={
-                                    'availableFuelQuota': capacityVal,
-                                    'fuelTypeId': fuelTypeId,
-                                    'fuelCapacity': ownerCapacity,
-                                    'name': value,
-                                    'totalFuelQuota': capacityVal,
-
-                                }
-                                await addResetHistory(lastOtherCapacity, capacityVal, remaining, 'Other');
-
-                            }
-
-                            // New allocation for this fuel: record it as a direct allocation (fuel_receipts).
-                            // Fuel of a completed fuel request is added on the fuel request's "Add received fuel" step.
-                            if (isNewAllocation && parseFloat(capacityVal) > 0) {
-                                fuelReceipts.push({
-                                    'fuelTypeId': fuelTypeId,
-                                    'fuelTypeName': value,
-                                    'litres': parseFloat(capacityVal)
-                                });
-                            }
-
-                            fuel.push(fuelObj);
-
-
                         }
                     }
                 }));
                 
-                updateData['fuel'] = fuel;
-
                 if (fullName == '') {
                     $(".error_top").show();
                     $(".error_top").html("");
@@ -630,7 +578,7 @@
                     $(".error_top").html("");
                     $(".error_top").append("<p>{{ trans('lang.allocate_fuel_capacity_empty_err') }}</p>");
                     window.scrollTo(0, 0);
-                } else if (fuel.length === 0) {
+                } else if (fuelEntries.length === 0) {
                     $(".error_top").show();
                     $(".error_top").html("");
                     $(".error_top").append("<p>{{ trans('lang.allocate_fuel_capacity_err') }}</p>");
@@ -665,33 +613,9 @@
                                 updateData['deactiveReason'] = deactiveReason;
                                 updateData['fuelUpdatedAt'] = firebase.firestore.FieldValue.serverTimestamp();
 
-                                // The stock update and its fuel_receipts are written together
-                                var saveBatch = database.batch();
-                                saveBatch.update(database.collection('users').doc(id), updateData);
-                                fuelReceipts.forEach(function(receipt) {
-                                    var receiptRef = database.collection('fuel_receipts').doc();
-                                    saveBatch.set(receiptRef, {
-                                        'id': receiptRef.id,
-                                        'ownerId': id,
-                                        'fuelTypeId': receipt.fuelTypeId,
-                                        'fuelTypeName': receipt.fuelTypeName,
-                                        'litres': receipt.litres,
-                                        'receivedAt': firebase.firestore.FieldValue.serverTimestamp(),
-                                        'source': 'allocation',
-                                        'fuelRequestId': null,
-                                        'note': null,
-                                        'createdBy': '{{ auth()->id() }}',
-                                        'createdAt': firebase.firestore.FieldValue.serverTimestamp()
-                                    });
-                                });
-
-                                await saveBatch.commit().then(async function(result) {
-                                    await database.collection('users').doc(id).update({
-                                        fuel: updateData.fuel 
-                                    }); 
-                                    logFirebaseActivity('#' + id + ' {{trans("lang.owners")}} {{trans("lang.fuel_quota")}} {{trans("lang.updated")}}');
-                                    window.location.href = '{{ route('owners') }}';
-                                });
+                                await saveOwner(updateData, fuelEntries, formFuelTypeIds);
+                                logFirebaseActivity('#' + id + ' {{trans("lang.owners")}} {{trans("lang.fuel_quota")}} {{trans("lang.updated")}}');
+                                window.location.href = '{{ route('owners') }}';
                             }).catch(err => {
                                 jQuery("#overlay").hide();
                                 $(".error_top").show();
@@ -719,17 +643,126 @@
             })
         })
 
-        async function addResetHistory(lastCapacity, capacityVal, remaining, fuelType) {
-            var tempId = database.collection('temp').doc().id;
-            await database.collection('owner_reset_history').doc(tempId).set({
-                'id': tempId,
-                'ownerId': id,
-                'fuelType': fuelType,
-                'lastAllocatedFuel': lastCapacity,
-                'lastRemainingFuel': remaining,
-                'newAllocatedFuel': capacityVal,
-                'createAt': firebase.firestore.Timestamp.fromDate(new Date())
-            })
+        /**
+         * The station's fuels after the admin's changes, starting from the live stock: the employee app lowers one
+         * fuel's stock at every fill, so a fuel the admin did not change keeps its live values.
+         *   liveFuel: users/{ownerId}.fuel now, loadedFuel: as the page loaded it,
+         *   entries: the checked fuels of the form, formFuelTypeIds: every fuel the form offers.
+         * Returns { fuel, allocations } (allocations: the newly allocated fuels with their live stock before).
+         * Throws when a fuel the admin changed was also changed by someone else since the page loaded.
+         */
+        function stationFuelAfterEdit(liveFuel, loadedFuel, entries, formFuelTypeIds) {
+            var find = function(list, fuelTypeId) {
+                return list.find(function(item) { return item.fuelTypeId === fuelTypeId; }) || null;
+            };
+            var totalOf = function(entry) { return String(entry && entry.totalFuelQuota !== undefined ? entry.totalFuelQuota : ''); };
+            var allocations = [];
+            var fuel = [];
+
+            liveFuel.forEach(function(live) {
+                var entry = find(entries, live.fuelTypeId);
+                var loaded = find(loadedFuel, live.fuelTypeId);
+                if (!entry) {
+                    // Unchecked by the admin: removed. Not on this form, or added meanwhile: kept.
+                    if (loaded && formFuelTypeIds.indexOf(live.fuelTypeId) !== -1) {
+                        return;
+                    }
+                    fuel.push(live);
+                    return;
+                }
+                var totalChanged = entry.isNewAllocation || String(entry.total) !== totalOf(loaded);
+                if (!totalChanged) {
+                    fuel.push(live.fuelCapacity === undefined || live.fuelCapacity === '' || live.fuelCapacity === null
+                        ? Object.assign({}, live, { fuelCapacity: entry.capacity == '' ? entry.total : entry.capacity })
+                        : live);
+                    return;
+                }
+                if (totalOf(live) !== totalOf(loaded)) {
+                    throw new Error("{{ trans('lang.owner_fuel_changed_error') }}".replace(':fuel', entry.name));
+                }
+                var capacity = live.fuelCapacity !== undefined && live.fuelCapacity !== null && live.fuelCapacity !== '' ? live.fuelCapacity : entry.capacity;
+                if (parseInt(entry.total) > parseInt(capacity)) {
+                    throw new Error("{{ trans('lang.allocate_fuel_capacity_grater_err') }}");
+                }
+                if (entry.isNewAllocation) {
+                    allocations.push({ entry: entry, lastTotal: live.totalFuelQuota, lastAvailable: live.availableFuelQuota });
+                    fuel.push(Object.assign({}, live, {
+                        name: entry.name,
+                        availableFuelQuota: entry.total,
+                        totalFuelQuota: entry.total,
+                        fuelCapacity: capacity
+                    }));
+                } else {
+                    fuel.push(Object.assign({}, live, { totalFuelQuota: entry.total, fuelCapacity: capacity }));
+                }
+            });
+
+            // Fuels the admin added to the station
+            entries.forEach(function(entry) {
+                if (find(liveFuel, entry.fuelTypeId) || find(loadedFuel, entry.fuelTypeId)) {
+                    return;
+                }
+                if (entry.isNewAllocation) {
+                    allocations.push({ entry: entry, lastTotal: '', lastAvailable: '' });
+                }
+                fuel.push({
+                    availableFuelQuota: entry.isNewAllocation ? entry.total : '',
+                    fuelTypeId: entry.fuelTypeId,
+                    fuelCapacity: entry.isNewAllocation ? entry.capacity : (entry.capacity == '' ? entry.total : entry.capacity),
+                    name: entry.name,
+                    totalFuelQuota: entry.total
+                });
+            });
+            return { fuel: fuel, allocations: allocations };
+        }
+
+        // The owner's fields and the stock, with each new allocation's fuel_receipts record (Fuel Receiving History)
+        // and owner_reset_history row, in one transaction
+        async function saveOwner(updateData, entries, formFuelTypeIds) {
+            var ownerRef = database.collection('users').doc(id);
+            await database.runTransaction(async function(transaction) {
+                var snapshot = await transaction.get(ownerRef);
+                if (!snapshot.exists) {
+                    throw new Error("{{ trans('lang.fuel_receipt_station_not_found') }}");
+                }
+                var liveFuel = snapshot.data().fuel || [];
+                var stock = stationFuelAfterEdit(liveFuel, loadedFuel, entries, formFuelTypeIds);
+                var ownerUpdate = Object.assign({}, updateData);
+                if (JSON.stringify(stock.fuel) !== JSON.stringify(liveFuel)) {
+                    ownerUpdate.fuel = stock.fuel;
+                }
+                transaction.update(ownerRef, ownerUpdate);
+
+                stock.allocations.forEach(function(allocation) {
+                    var historyRef = database.collection('owner_reset_history').doc();
+                    transaction.set(historyRef, {
+                        'id': historyRef.id,
+                        'ownerId': id,
+                        'fuelType': allocation.entry.name,
+                        'lastAllocatedFuel': allocation.lastTotal,
+                        'lastRemainingFuel': allocation.lastAvailable,
+                        'newAllocatedFuel': allocation.entry.total,
+                        'createAt': firebase.firestore.Timestamp.fromDate(new Date())
+                    });
+                    // Fuel of a completed fuel request is added on the fuel request's "Add received fuel" step
+                    if (parseFloat(allocation.entry.total) > 0) {
+                        var receiptRef = database.collection('fuel_receipts').doc();
+                        transaction.set(receiptRef, {
+                            'id': receiptRef.id,
+                            'ownerId': id,
+                            'fuelTypeId': allocation.entry.fuelTypeId,
+                            'fuelTypeName': allocation.entry.name,
+                            'litres': parseFloat(allocation.entry.total),
+                            'receivedAt': firebase.firestore.FieldValue.serverTimestamp(),
+                            'source': 'allocation',
+                            'fuelRequestId': null,
+                            'note': null,
+                            'createdBy': '{{ auth()->id() }}',
+                            'createdAt': firebase.firestore.FieldValue.serverTimestamp()
+                        });
+                    }
+                });
+            });
         }
         async function checkPhoneNumberExist(phoneNumber) {
             var checkPhone = false;

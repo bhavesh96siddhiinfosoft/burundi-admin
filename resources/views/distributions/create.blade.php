@@ -94,6 +94,7 @@
 
 @section('scripts')
 @include('distributions.status_functions')
+@include('distributions.waitlist_functions')
 <script>
     var database = firebase.firestore();
     var owners = {};
@@ -103,13 +104,21 @@
     // Scheduled to Distribution in progress; completed and cancelled ones are closed
     var OPEN_DISTRIBUTION_STATUSES = ['scheduled', 'being_supplied', 'supplied', 'ready', 'in_progress'];
 
-    // The station's open distribution, read again just before saving (another admin or the owner app may have made one)
-    async function stationOpenDistribution(ownerId) {
+    // The status of each station's open distribution by fuel: one open distribution per station and fuel, so petrol
+    // and diesel can be open at the same time
+    var openStatuses = {};
+
+    // The station's open distribution of this fuel, read again just before saving (another admin may have made one)
+    async function stationOpenDistribution(ownerId, fuelTypeId) {
         var snapshot = await database.collection('distributions').where('ownerId', '==', ownerId).get();
         var open = snapshot.docs.map(function (doc) { return doc.data(); }).find(function (data) {
-            return OPEN_DISTRIBUTION_STATUSES.indexOf(data.status || 'scheduled') !== -1;
+            return data.fuelTypeId === fuelTypeId && OPEN_DISTRIBUTION_STATUSES.indexOf(data.status || 'scheduled') !== -1;
         });
         return open || null;
+    }
+
+    function openStatus(ownerId, fuelTypeId) {
+        return (openStatuses[ownerId] && openStatuses[ownerId][fuelTypeId]) || null;
     }
 
     $(document).ready(async function () {
@@ -126,12 +135,11 @@
                 database.collection('distributions').where('status', 'in', OPEN_DISTRIBUTION_STATUSES).get()
             ]);
 
-            // One open distribution per station: the stations that have one can't be chosen
-            var openStatusByOwner = {};
             results[3].forEach(function (doc) {
                 var data = doc.data();
-                if (data.ownerId && !openStatusByOwner[data.ownerId]) {
-                    openStatusByOwner[data.ownerId] = data.status;
+                if (data.ownerId && data.fuelTypeId) {
+                    openStatuses[data.ownerId] = openStatuses[data.ownerId] || {};
+                    openStatuses[data.ownerId][data.fuelTypeId] = data.status;
                 }
             });
 
@@ -144,14 +152,19 @@
                 owners[doc.id] = owner;
                 stationIds.push(doc.id);
             });
-            // Why a station can't be chosen: IsBooking off (customers would not see it), or an open distribution
+            // Why a station can't be chosen: not approved, IsBooking off (customers would not see it), or an open
+            // distribution for every one of its fuels
             var blockedReasons = function (id) {
                 var reasons = [];
+                var fuels = stationFuels(id);
+                if (owners[id].documentApproved !== true) {
+                    reasons.push("{{ trans('lang.distribution_station_not_approved') }}");
+                }
                 if (owners[id].IsBooking !== true) {
                     reasons.push("{{ trans('lang.distribution_station_isbooking_off') }}");
                 }
-                if (openStatusByOwner[id]) {
-                    reasons.push("{{ trans('lang.distribution_station_has_open') }}".replace(':status', distributionStatusLabel(openStatusByOwner[id])));
+                if (fuels.length && fuels.every(function (fuel) { return openStatus(id, fuel.fuelTypeId); })) {
+                    reasons.push("{{ trans('lang.distribution_station_all_open') }}");
                 }
                 return reasons;
             };
@@ -195,11 +208,19 @@
         return owner && Array.isArray(owner.fuel) ? owner.fuel.filter(function (fuel) { return fuel && fuel.fuelTypeId; }) : [];
     }
 
-    // The fuel is one of the station's fuels (users/{ownerId}.fuel)
+    // The fuel is one of the station's fuels (users/{ownerId}.fuel) without an open distribution
     function renderStationFuels() {
+        var ownerId = $('#dist_station').val();
         var html = '<option value="">{{ trans("lang.distribution_select_fuel") }}</option>';
-        stationFuels($('#dist_station').val()).forEach(function (fuel) {
-            html += '<option value="' + escapeHtml(fuel.fuelTypeId) + '">' + escapeHtml(fuel.name || fuelTypeNames[fuel.fuelTypeId] || '') + '</option>';
+        stationFuels(ownerId).forEach(function (fuel) {
+            var name = fuel.name || fuelTypeNames[fuel.fuelTypeId] || '';
+            var status = openStatus(ownerId, fuel.fuelTypeId);
+            if (status) {
+                html += '<option value="' + escapeHtml(fuel.fuelTypeId) + '" disabled>' + escapeHtml(name + ' (' +
+                    "{{ trans('lang.distribution_station_has_open') }}".replace(':status', distributionStatusLabel(status)) + ')') + '</option>';
+            } else {
+                html += '<option value="' + escapeHtml(fuel.fuelTypeId) + '">' + escapeHtml(name) + '</option>';
+            }
         });
         $('#dist_fuel').html(html);
         renderFuelStock();
@@ -264,13 +285,21 @@
                     .replace(':station', function () { return owner.fuelStationName || owner.fullName || ''; }));
             }
 
-            // A new distribution only once the station's last one is completed or cancelled
-            var openDistribution = await stationOpenDistribution(ownerId);
+            if (ownerSnapshot.data().documentApproved !== true) {
+                jQuery("#overlay").hide();
+                saving = false;
+                return showError("{{ trans('lang.distribution_station_not_approved_error') }}"
+                    .replace(':station', function () { return owner.fuelStationName || owner.fullName || ''; }));
+            }
+
+            // A new distribution only once the station's last one of this fuel is completed or cancelled
+            var openDistribution = await stationOpenDistribution(ownerId, fuelTypeId);
             if (openDistribution) {
                 jQuery("#overlay").hide();
                 saving = false;
                 return showError("{{ trans('lang.distribution_station_open_error') }}"
                     .replace(':station', function () { return owner.fuelStationName || owner.fullName || ''; })
+                    .replace(':fuel', function () { return fuel.name || fuelTypeNames[fuelTypeId] || ''; })
                     .replace(':status', distributionStatusLabel(openDistribution.status || 'scheduled')));
             }
 
@@ -317,6 +346,25 @@
                 completedAt: null
             });
             logFirebaseActivity('#' + distributionRef.id + ' {{ trans("lang.distribution") }} : {{ trans("lang.created") }}');
+
+            // F7: the customers waiting at this station for this fuel are registered before anyone else. The distribution
+            // is already saved: a failed import is reported on its page, where it can be run again.
+            var message = { success: "{{ trans('lang.distribution_created_saved') }}", error: '' };
+            try {
+                var summary = await importWaitingList(distributionRef.id);
+                message.success += ' ' + waitlistSummaryText(summary);
+                if (summary.errors.length) {
+                    message.error = "{{ trans('lang.waitlist_notify_errors') }} " + summary.errors.join(', ');
+                }
+            } catch (error) {
+                console.error(error);
+                message.error = "{{ trans('lang.waitlist_import_failed') }} " + error.message;
+            }
+            try {
+                sessionStorage.setItem('distribution_message_' + distributionRef.id, JSON.stringify(message));
+            } catch (error) {
+                console.error(error);
+            }
             window.location.href = '{{ route("distributions.view", ":id") }}'.replace(':id', encodeURIComponent(distributionRef.id));
         } catch (error) {
             console.error(error);

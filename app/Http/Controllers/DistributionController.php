@@ -18,6 +18,11 @@ class DistributionController extends Controller
         return view('distributions.create');
     }
 
+    public function waitingLists()
+    {
+        return view('distributions.waiting_lists');
+    }
+
     public function view($id)
     {
         return view('distributions.view')->with('id', $id);

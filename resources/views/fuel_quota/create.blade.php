@@ -75,19 +75,14 @@
 @endsection
 
 @section('scripts')
+@include('fuel_quota.quota_functions')
 
 <script>
 
-    var database = firebase.firestore();
     var photo = "";
     var database = firebase.firestore();
     var ref = database.collection('settings').doc('fuelQuota');
-    var availablePetrol = '';
-    var availableDiesel = '';
-    var availableOther = '';
-    var existingPetrol = '';
-    var existingDiesel = '';
-    var existingOther = '';
+    var loadedTotals = {};
     $(document).ready(async function () {
 
 
@@ -109,12 +104,7 @@
     database.collection('settings').doc('fuelQuota').get().then(async function (snapshots) {
         var settingData = snapshots.data();
         if (settingData.hasOwnProperty('petrol') && settingData.hasOwnProperty('diesel') && settingData.hasOwnProperty('other')) {
-            availablePetrol = settingData.petrol.available;
-            availableDiesel = settingData.diesel.available;
-            availableOther = settingData.other.available;
-            existingDiesel = settingData.diesel.total;
-            existingOther = settingData.other.total;
-            existingPetrol = settingData.petrol.total;
+            loadedTotals = { petrol: settingData.petrol.total, diesel: settingData.diesel.total, other: settingData.other.total };
             $(".total_petrol").val(settingData.petrol.total);
             $(".total_diesel").val(settingData.diesel.total);
             $(".total_other").val(settingData.other.total);
@@ -143,49 +133,28 @@
             $(".error_top").append("<p>{{trans('lang.enter_other_error')}}</p>");
             window.scrollTo(0, 0);
         } else {
+            // Only the fuels whose quantity was entered are added to; the others are not touched
+            var entered = { petrol: totalPetrol, diesel: totalDiesel, other: totalOther };
+            var fuels = quotaChangedFuels(loadedTotals, entered);
+            if (!fuels.length) {
+                return showQuotaError("{{ trans('lang.fuel_quota_nothing_added_error') }}");
+            }
             jQuery("#overlay").show();
-            var newTotalPetrol = totalPetrol;
-            var newTotalDiesel = totalDiesel;
-            var newTotalOther = totalOther;
-            var newAvailablePetrol = totalPetrol;
-            var newAvailableDiesel = totalDiesel;
-            var newAvailableOther = totalOther;
-            if (availablePetrol != '' && parseInt(availablePetrol) > 0 && existingPetrol != totalPetrol) {
-                newTotalPetrol = parseInt(totalPetrol) + parseInt(existingPetrol);
-                newAvailablePetrol = parseInt(totalPetrol) + parseInt(availablePetrol);
-                newTotalPetrol = newTotalPetrol.toString();
-            }
-            if (availableDiesel != '' && parseInt(availableDiesel) > 0 && existingDiesel != totalDiesel) {
-                newTotalDiesel = parseInt(totalDiesel) + parseInt(existingDiesel);
-                newAvailableDiesel = parseInt(totalDiesel) + parseInt(availableDiesel);
-                newTotalDiesel = newTotalDiesel.toString();
-            }
-            if (availableOther != '' && parseInt(availableOther) > 0 && existingOther != totalOther) {
-                newTotalOther = parseInt(totalOther) + parseInt(existingOther);
-                newAvailableOther = parseInt(totalOther) + parseInt(availableOther);
-                newTotalOther = newTotalOther.toString();
-            }
-
-            database.collection('settings').doc('fuelQuota').update({
-                'petrol': { 'name': 'petrol', 'total': newTotalPetrol, 'available': newAvailablePetrol },
-                'diesel': { 'name': 'diesel', 'total': newTotalDiesel, 'available': newAvailableDiesel },
-                'other': { 'name': 'other', 'total': newTotalOther, 'available': newAvailableOther },
-
-            }).then(async function (result) {
-                var id = database.collection('tmp').doc().id;
-                await database.collection('fuel_reset_transaction').doc(id).set({
-                    'petrol': { 'newAdded': $(".total_petrol").val(), 'total': newTotalPetrol, 'available': newAvailablePetrol },
-                    'diesel': { 'newAdded': $(".total_diesel").val(), 'total': newTotalDiesel, 'available': newAvailableDiesel },
-                    'other': { 'newAdded': $(".total_other").val(), 'total': newTotalOther, 'available': newAvailableOther },
-                    'date': firebase.firestore.FieldValue.serverTimestamp(),
-                    'type':'addon'
-                })
+            saveFuelQuota(fuels, loadedTotals, 'addon', function (fuel, live) {
+                // Added to what is left; a fuel with nothing left starts again from the entered quantity
+                if (live.available !== '' && parseFloat(live.available) > 0) {
+                    return { total: quotaSum(live.total, entered[fuel]), available: quotaSum(live.available, entered[fuel]) };
+                }
+                return { total: entered[fuel], available: entered[fuel] };
+            }, function (fuel) {
+                return entered[fuel];
+            }).then(function () {
                 logFirebaseActivity("{{trans('lang.fuel_quota')}} {{trans('lang.created')}}");
                 window.location.href = '{{ url("settings/fuel-quota")}}';
-
+            }).catch(function (error) {
+                console.error(error);
+                showQuotaError(error.message);
             });
-
-
         }
     });
 

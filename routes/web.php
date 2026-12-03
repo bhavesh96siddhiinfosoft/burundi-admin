@@ -52,6 +52,7 @@ Route::middleware(['permission:fuel-receive,fuel.receive.list'])->group(function
 Route::middleware(['permission:distributions,distributions.list'])->group(function () {
    Route::get('/distributions', [App\Http\Controllers\DistributionController::class, 'index'])->name('distributions');
    Route::get('/distributions/create', [App\Http\Controllers\DistributionController::class, 'create'])->name('distributions.create');
+   Route::get('/waiting-lists', [App\Http\Controllers\DistributionController::class, 'waitingLists'])->name('waiting.lists');
    Route::get('/distributions/view/{id}', [App\Http\Controllers\DistributionController::class, 'view'])->name('distributions.view');
 });
 Route::middleware(['permission:fuel-tax,fuel.tax.list'])->group(function () {
