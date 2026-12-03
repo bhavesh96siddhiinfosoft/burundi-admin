@@ -212,6 +212,7 @@
     var distributionId = "{{ $id }}";
     var distributionRef = database.collection('distributions').doc(distributionId);
     var currentDistribution = null;
+    var currentRegistrations = null;
     var statusChangeRunning = false;
     var editFormFilled = false;
     // Litres per visit can change only before the distribution is in progress (B2)
@@ -246,6 +247,10 @@
             }
             currentDistribution = snapshot.data();
             renderDistribution(currentDistribution);
+            // The vehicle category shown for a registration depends on the distribution
+            if (currentRegistrations) {
+                renderRegistrations(currentRegistrations);
+            }
         }, function (error) {
             jQuery("#overlay").hide();
             showError(error.message);
@@ -254,6 +259,7 @@
         database.collection('booking_registrations').where('distributionId', '==', distributionId)
             .onSnapshot(function (snapshot) {
                 var registrations = snapshot.docs.map(function (doc) { return doc.data(); });
+                currentRegistrations = registrations;
                 renderRegistrations(registrations);
             }, function (error) {
                 showError(error.message);
@@ -277,10 +283,13 @@
         showCreatedMessage();
 
         $('#dist_delete_btn').on('click', async function () {
-            if (!confirm("{{ trans('lang.distribution_delete_confirm') }}")) return;
             hideMessages();
             jQuery("#overlay").show();
             try {
+                var question = await distributionDeleteConfirmText(distributionId);
+                jQuery("#overlay").hide();
+                if (!confirm(question)) return;
+                jQuery("#overlay").show();
                 await deleteDistribution(distributionId);
                 window.location.href = "{{ route('distributions') }}";
             } catch (error) {
@@ -548,7 +557,8 @@
                 '<td>#' + escapeHtml(registration.position || '') + '</td>' +
                 '<td>' + escapeHtml(registration.customerName || '') + '</td>' +
                 '<td>' + escapeHtml((registration.vehicleNumber || '').toUpperCase()) + '</td>' +
-                '<td>' + escapeHtml(registration.vehicleTypeName || '') + '</td>' +
+                '<td>' + escapeHtml(registration.vehicleTypeName || (currentDistribution && !currentDistribution.vehicleTypeId
+                    ? "{{ trans('lang.distribution_all_vehicles') }}" : '')) + '</td>' +
                 '<td><span class="badge badge-' + badge + '">' + escapeHtml(label) + '</span></td>' +
                 '<td>' + escapeHtml(formatFirestoreDate(registration.registeredAt)) + '</td>' +
                 '<td>' + escapeHtml(formatFirestoreDate(registration.servedAt)) + '</td>' +

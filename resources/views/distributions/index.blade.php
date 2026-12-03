@@ -318,11 +318,14 @@
     }
 
     async function deleteDistributionRow(distributionId) {
-        if (!confirm("{{ trans('lang.distribution_delete_confirm') }}")) {
-            return;
-        }
         jQuery("#overlay").show();
         try {
+            var question = await distributionDeleteConfirmText(distributionId);
+            jQuery("#overlay").hide();
+            if (!confirm(question)) {
+                return;
+            }
+            jQuery("#overlay").show();
             await deleteDistribution(distributionId);
         } catch (error) {
             console.error(error);

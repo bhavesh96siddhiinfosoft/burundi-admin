@@ -197,11 +197,15 @@ $type = 'all';
         ref=ref.where('vehicleId','==',vehicleType);
     }
 
-    if(fuelType != '' && fuelType != undefined && fuelType != null && fuelType != 'all') {
+    // No fuel type: these customers can't book or join a waiting list. Listed whatever their date.
+    var noFuelType = fuelType === 'none';
+    if(!noFuelType && fuelType != '' && fuelType != undefined && fuelType != null && fuelType != 'all') {
         ref=ref.where('fuelTypeId','==',fuelType);
     }
 
-    if (dateFilter && dateFilter != '' && dateFilter != null) {
+    if (noFuelType) {
+        // loadCustomersWithoutFuel() reads them
+    } else if (dateFilter && dateFilter != '' && dateFilter != null) {
         ref = applyDateFilter(ref);
     } else {
         $('#date_filter_selector').val('today');
@@ -219,7 +223,21 @@ $type = 'all';
     const batchSize = 10;
     let totalRecords = 0;
 
+    var customersWithoutFuel = null;
+    async function loadCustomersWithoutFuel() {
+        if (!customersWithoutFuel) {
+            const snapshots = await Promise.all(['', null].map(value => ref.where('fuelTypeId', '==', value).get()));
+            customersWithoutFuel = snapshots[0].docs.concat(snapshots[1].docs).map(doc => ({ id: doc.id, ...doc.data() }));
+            customersWithoutFuel.sort((a, b) => (b.createdAt && b.createdAt.toMillis ? b.createdAt.toMillis() : 0) - (a.createdAt && a.createdAt.toMillis ? a.createdAt.toMillis() : 0));
+        }
+        return customersWithoutFuel;
+    }
+
     async function fetchTotalRecords() {
+        if (noFuelType) {
+            totalRecords = (await loadCustomersWithoutFuel()).length;
+            return;
+        }
         try {
             const snapshot = await ref.get();
             totalRecords = snapshot.size;
@@ -298,6 +316,9 @@ $type = 'all';
                 $('#fuel_type_selector').append($("<option></option>")
                     .attr("value",'all')
                     .text("{{ trans('lang.all') }}"));
+                $('#fuel_type_selector').append($("<option></option>")
+                    .attr("value",'none')
+                    .text("{{ trans('lang.no_fuel_type') }}"));
                 snapshot.docs.forEach(doc => {
                     var data=doc.data();
 
@@ -412,6 +433,8 @@ $type = 'all';
                     }
                 });
             });
+        } else if (noFuelType) {
+            searchResults = (await loadCustomersWithoutFuel()).slice(startIndex, startIndex + limit);
         } else {
             query = query.orderBy("createdAt","desc");
             if (startIndex === 0) {

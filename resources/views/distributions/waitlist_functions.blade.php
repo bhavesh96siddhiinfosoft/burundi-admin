@@ -6,7 +6,7 @@
     Needs distributions.status_functions.
 --}}
 <script>
-    // Entries per transaction: each one takes 3 writes and up to 4 checked reads (a transaction holds at most 500)
+    // Entries per transaction: each one takes 3 writes and up to 6 reads (a transaction holds at most 500)
     var WAITLIST_RUN_SIZE = 50;
 
     // Sent in English, as the other booking texts; the same texts as the customer app's own import
@@ -45,13 +45,14 @@
     /**
      * One transaction of the import for the given waiting entries. Returns
      *   registered: [{ customerId, fcmToken, position }], moved: entries taken off the waiting list,
+     *   cancelled: entries closed because the customer's fuel is no longer this one,
      *   left: ids that keep their waiting place (another vehicle category, booked elsewhere),
      *   stopped: 'closed' | 'isbooking' | 'full' | null.
      */
     async function importWaitingRun(distributionId, entryIds) {
         var distributionRef = database.collection('distributions').doc(distributionId);
         return database.runTransaction(async function (transaction) {
-            var result = { registered: [], moved: 0, left: [], stopped: null, stationName: '' };
+            var result = { registered: [], moved: 0, cancelled: 0, left: [], stopped: null, stationName: '' };
             var distributionSnapshot = await transaction.get(distributionRef);
             if (!distributionSnapshot.exists) {
                 throw new Error("{{ trans('lang.distribution_not_found') }}");
@@ -82,7 +83,11 @@
                 var entry = entrySnapshot.data();
                 var customerRef = database.collection('booking_customers').doc(entry.customerId);
                 var registrationRef = database.collection('booking_registrations').doc(distributionId + '_' + entry.customerId);
-                var snapshots = await Promise.all([transaction.get(customerRef), transaction.get(registrationRef)]);
+                var snapshots = await Promise.all([
+                    transaction.get(customerRef),
+                    transaction.get(registrationRef),
+                    transaction.get(database.collection('users').doc(entry.customerId))
+                ]);
                 var customer = snapshots[0].exists ? snapshots[0].data() : {};
 
                 // Booked at another open distribution meanwhile?
@@ -97,7 +102,9 @@
                 }
                 return {
                     id: entryId, position: entry.position, data: entry, entryRef: entryRef, customerRef: customerRef,
-                    registrationRef: registrationRef, registration: snapshots[1], bookedElsewhere: bookedElsewhere
+                    registrationRef: registrationRef, registration: snapshots[1], bookedElsewhere: bookedElsewhere,
+                    activeWaitingId: customer.activeWaitingId || null,
+                    fuelTypeId: snapshots[2].exists ? (snapshots[2].data().fuelTypeId || '') : ''
                 };
             }));
             var entries = waitlistSort(loaded.filter(function (entry) { return entry; }));
@@ -121,6 +128,15 @@
                 }
                 if (entry.bookedElsewhere) {
                     result.left.push(entry.id);
+                    continue;
+                }
+                // The vehicle's fuel changed since the customer joined: the pump would refuse this booking
+                if (!entry.fuelTypeId || entry.fuelTypeId !== distribution.fuelTypeId) {
+                    transaction.update(entry.entryRef, { status: 'cancelled', cancelledAt: now });
+                    if (entry.activeWaitingId === entry.id) {
+                        transaction.set(entry.customerRef, { customerId: customerId, activeWaitingId: null, updatedAt: now }, { merge: true });
+                    }
+                    result.cancelled++;
                     continue;
                 }
                 var moved = {
@@ -193,12 +209,13 @@
                     waitlistImportedAt: now,
                     updatedAt: now
                 });
-                if (listSnapshot.exists) {
-                    transaction.update(listRef, {
-                        waitingCount: Math.max(0, (parseInt(listSnapshot.data().waitingCount, 10) || 0) - result.moved),
-                        updatedAt: now
-                    });
-                }
+            }
+            // Every entry taken off the list, moved or cancelled
+            if (result.moved + result.cancelled > 0 && listSnapshot.exists) {
+                transaction.update(listRef, {
+                    waitingCount: Math.max(0, (parseInt(listSnapshot.data().waitingCount, 10) || 0) - result.moved - result.cancelled),
+                    updatedAt: now
+                });
             }
             return result;
         });
@@ -223,10 +240,10 @@
     /**
      * Imports the waiting list of the distribution's station and fuel, run after run while waiting customers and spots
      * remain. Notifications run after each transaction: a failed push never undoes a registration.
-     * Returns { registered, waiting (still on the list), stopped, errors }.
+     * Returns { registered, cancelled, waiting (still on the list), stopped, errors }.
      */
     async function importWaitingList(distributionId) {
-        var summary = { registered: 0, waiting: 0, stopped: null, errors: [] };
+        var summary = { registered: 0, cancelled: 0, waiting: 0, stopped: null, errors: [] };
         var snapshot = await database.collection('distributions').doc(distributionId).get();
         if (!snapshot.exists) {
             throw new Error("{{ trans('lang.distribution_not_found') }}");
@@ -242,6 +259,7 @@
             var run = await importWaitingRun(distributionId, waiting.map(function (entry) { return entry.id; }));
             waiting.forEach(function (entry) { seen[entry.id] = true; });
             summary.registered += run.registered.length;
+            summary.cancelled += run.cancelled;
             await notifyWaitlistRegistered(distributionId, run.registered, run.stationName, summary.errors);
             if (run.stopped) {
                 summary.stopped = run.stopped;
@@ -262,6 +280,9 @@
         var parts = [];
         if (summary.registered > 0) {
             parts.push("{{ trans('lang.waitlist_registered') }}".replace(':count', summary.registered));
+        }
+        if (summary.cancelled > 0) {
+            parts.push("{{ trans('lang.waitlist_cancelled_fuel') }}".replace(':count', summary.cancelled));
         }
         if (summary.waiting > 0) {
             parts.push("{{ trans('lang.waitlist_still_waiting') }}".replace(':count', summary.waiting) + ' ' +

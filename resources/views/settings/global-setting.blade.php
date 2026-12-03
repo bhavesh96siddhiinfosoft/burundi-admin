@@ -106,6 +106,12 @@
                                     </div>
                                 </div>
                                 <div class="form-group row width-100">
+                                    <div class="form-check">
+                                        <input type="checkbox" id="customer_app_active">
+                                        <label class="col-5 control-label" for="customer_app_active">{{ trans('lang.customer_app_update_check') }}</label>
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
                                     <label class="col-5 control-label">{{ trans('lang.owner_app_version') }}</label>
                                     <div class="col-7">
                                         <input type="text" class="form-control" id="owner_app_version">
@@ -121,6 +127,12 @@
                                     </div>
                                     <div class="form-text pl-3 text-muted">
                                         {{ trans('lang.app_link_help') }}
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <div class="form-check">
+                                        <input type="checkbox" id="owner_app_active">
+                                        <label class="col-5 control-label" for="owner_app_active">{{ trans('lang.owner_app_update_check') }}</label>
                                     </div>
                                 </div>
                                 <div class="form-group row width-100">
@@ -140,6 +152,87 @@
                                     <div class="form-text pl-3 text-muted">
                                         {{ trans('lang.app_link_help') }}
                                     </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <div class="form-check">
+                                        <input type="checkbox" id="employee_app_active">
+                                        <label class="col-5 control-label" for="employee_app_active">{{ trans('lang.employee_app_update_check') }}</label>
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <label class="col-5 control-label">{{ trans('lang.ios_customer_app_version') }}</label>
+                                    <div class="col-7">
+                                        <input type="text" class="form-control" id="ios_customer_app_version">
+                                    </div>
+                                    <div class="form-text pl-3 text-muted">
+                                        {{ trans('lang.version_help') }}
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <label class="col-5 control-label">{{ trans('lang.ios_customer_app_link') }}</label>
+                                    <div class="col-7">
+                                        <input type="text" class="form-control" id="ios_customer_app_link">
+                                    </div>
+                                    <div class="form-text pl-3 text-muted">
+                                        {{ trans('lang.app_link_help') }}
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <div class="form-check">
+                                        <input type="checkbox" id="ios_customer_app_active">
+                                        <label class="col-5 control-label" for="ios_customer_app_active">{{ trans('lang.ios_customer_app_update_check') }}</label>
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <label class="col-5 control-label">{{ trans('lang.ios_owner_app_version') }}</label>
+                                    <div class="col-7">
+                                        <input type="text" class="form-control" id="ios_owner_app_version">
+                                    </div>
+                                    <div class="form-text pl-3 text-muted">
+                                        {{ trans('lang.version_help') }}
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <label class="col-5 control-label">{{ trans('lang.ios_owner_app_link') }}</label>
+                                    <div class="col-7">
+                                        <input type="text" class="form-control" id="ios_owner_app_link">
+                                    </div>
+                                    <div class="form-text pl-3 text-muted">
+                                        {{ trans('lang.app_link_help') }}
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <div class="form-check">
+                                        <input type="checkbox" id="ios_owner_app_active">
+                                        <label class="col-5 control-label" for="ios_owner_app_active">{{ trans('lang.ios_owner_app_update_check') }}</label>
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <label class="col-5 control-label">{{ trans('lang.ios_employee_app_version') }}</label>
+                                    <div class="col-7">
+                                        <input type="text" class="form-control" id="ios_employee_app_version">
+                                    </div>
+                                    <div class="form-text pl-3 text-muted">
+                                        {{ trans('lang.version_help') }}
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <label class="col-5 control-label">{{ trans('lang.ios_employee_app_link') }}</label>
+                                    <div class="col-7">
+                                        <input type="text" class="form-control" id="ios_employee_app_link">
+                                    </div>
+                                    <div class="form-text pl-3 text-muted">
+                                        {{ trans('lang.app_link_help') }}
+                                    </div>
+                                </div>
+                                <div class="form-group row width-100">
+                                    <div class="form-check">
+                                        <input type="checkbox" id="ios_employee_app_active">
+                                        <label class="col-5 control-label" for="ios_employee_app_active">{{ trans('lang.ios_employee_app_update_check') }}</label>
+                                    </div>
+                                </div>
+                                <div class="form-text pl-3 text-muted">
+                                    {{ trans('lang.app_update_check_help') }}
                                 </div>
 
 
@@ -206,6 +299,24 @@
                                         {{ trans('lang.all_for_all_petrolpump_setting_help') }}
                                     </div>
                                 </div>
+                                <div class="form-group row width-50">
+                                    <label class="col-5 control-label">{{ trans('lang.customer_session_minutes') }}</label>
+                                    <div class="col-7">
+                                        <input type="number" class="form-control" id="customer_session_minutes" min="1" step="1">
+                                        <div class="form-text text-muted">
+                                            {{ trans('lang.customer_session_minutes_help') }}
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="form-group row width-50">
+                                    <label class="col-5 control-label">{{ trans('lang.google_map_key') }}</label>
+                                    <div class="col-7">
+                                        <input type="text" class="form-control" id="google_map_key" autocomplete="off">
+                                        <div class="form-text text-muted">
+                                            {{ trans('lang.google_map_key_help') }}
+                                        </div>
+                                    </div>
+                                </div>
                             </fieldset>
 
                             <!-- Booking Settings (settings/booking_setting) -->
@@ -263,6 +374,27 @@
                                 <div class="form-text pl-3 text-muted">
                                     {{ trans('lang.booking_settings_apply_help') }}
                                 </div>
+                                <div class="form-group row width-50">
+                                    <label class="col-5 control-label">{{ trans('lang.booking_station_radius_km') }}</label>
+                                    <div class="col-7">
+                                        <input type="number" class="form-control" id="booking_station_radius_km" min="0" max="500" step="any">
+                                        <div class="form-text text-muted">
+                                            {{ trans('lang.booking_station_radius_km_help') }}
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="form-group row width-50">
+                                    <label class="col-5 control-label">{{ trans('lang.booking_booking_radius_km') }}</label>
+                                    <div class="col-7">
+                                        <input type="number" class="form-control" id="booking_booking_radius_km" min="0" max="500" step="any">
+                                        <div class="form-text text-muted">
+                                            {{ trans('lang.booking_booking_radius_km_help') }}
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="form-text pl-3 text-muted">
+                                    {{ trans('lang.booking_radius_apply_help') }}
+                                </div>
                             </fieldset>
                         </div>
                     </div>
@@ -292,6 +424,14 @@
             var versionRef = database.collection('settings').doc("update_app");
             var otherSettingsRef = database.collection('settings').doc("other_settings");
             var bookingSettingRef = database.collection('settings').doc("booking_setting");
+            var globalValueRef = database.collection('settings').doc("globalValue");
+            var globalRef = database.collection('settings').doc("global");
+
+            // The apps' update check (settings/update_app): one map per app. The iOS ones are optional.
+            var APP_VERSION_KEYS = ['customer_app', 'owner_app', 'employee_app', 'ios_customer_app', 'ios_owner_app', 'ios_employee_app'];
+            var loadedVersions = {};
+            var loadedGlobalValue = {};
+            var loadedMapKey = '';
 
             // Defaults used by the customer and employee apps when settings/booking_setting is missing
             var bookingSettingDefaults = {
@@ -299,7 +439,9 @@
                 etaWindowMinutes: 15,
                 defaultRatePerHour: 20,
                 qrRefreshSeconds: 60,
-                qrMaxAgeMinutes: 10
+                qrMaxAgeMinutes: 10,
+                stationRadiusKm: 30,
+                bookingRadiusKm: 20
             };
 
             var refVeh = database.collection('vehicle_type').orderBy('name','asc');
@@ -321,13 +463,13 @@
                     var versionData = snapshots.data();
 
                     if (versionData != undefined) {
-                        $("#customer_app_version").val(versionData.customer_app.version);
-                        $("#customer_app_link").val(versionData.customer_app.link);
-                        $("#owner_app_version").val(versionData.owner_app.version);
-                        $("#owner_app_link").val(versionData.owner_app.link);
-                        $("#employee_app_version").val(versionData.employee_app.version);
-                        $("#employee_app_link").val(versionData.employee_app.link);
-
+                        loadedVersions = versionData;
+                        APP_VERSION_KEYS.forEach(function(key) {
+                            var app = versionData[key] || {};
+                            $("#" + key + "_version").val(app.version || '');
+                            $("#" + key + "_link").val(app.link || '');
+                            $("#" + key + "_active").prop('checked', app.isActive === true);
+                        });
                     }
                 });
 
@@ -378,6 +520,18 @@
                     $("#booking_default_rate_per_hour").val(value('defaultRatePerHour'));
                     $("#booking_qr_refresh_seconds").val(value('qrRefreshSeconds'));
                     $("#booking_qr_max_age_minutes").val(value('qrMaxAgeMinutes'));
+                    $("#booking_station_radius_km").val(value('stationRadiusKm'));
+                    $("#booking_booking_radius_km").val(value('bookingRadiusKm'));
+                });
+
+                globalValueRef.get().then(function(snapshot) {
+                    loadedGlobalValue = snapshot.exists ? snapshot.data() : {};
+                    $("#customer_session_minutes").val(loadedGlobalValue.minutesOfCustAppSession > 0 ? loadedGlobalValue.minutesOfCustAppSession : 15);
+                });
+
+                globalRef.get().then(function(snapshot) {
+                    loadedMapKey = (snapshot.exists && snapshot.data().mapkey) || '';
+                    $("#google_map_key").val(loadedMapKey);
                 });
 
                 $(".save_global_settings_btn").click(async function() {
@@ -394,7 +548,7 @@
                     var employee_app_version = $("#employee_app_version").val();
                     var employee_app_link = $("#employee_app_link").val();
                     var isAllowForAllPetrolPump = $("#allow_for_all_petrol_pump").is(":checked");
-                    var bookingSettingError = validateBookingSetting();
+                    var bookingSettingError = validateBookingSetting() || validateSessionAndVersions();
 
                     if (email == '') {
                         $(".error_top").show();
@@ -464,24 +618,27 @@
                             'senderId': senderId,
                             'serviceJson': serviceJsonFile,
                         });
-                        var customer = {
-                            'version': customer_app_version,
-                            'link': customer_app_link
-                        }
-                        var owner = {
-                            'version': owner_app_version,
-                            'link': owner_app_link
-                        }
-                        var employee = {
-                            'version': employee_app_version,
-                            'link': employee_app_link
+                        // Only what was changed, field by field: an app's other fields (isActive) are kept
+                        var versionUpdate = appVersionUpdate(loadedVersions);
+                        if (Object.keys(versionUpdate).length) {
+                            await versionRef.update(versionUpdate);
                         }
 
-                        await database.collection('settings').doc("update_app").update({
-                            'customer_app': customer,
-                            'employee_app': employee,
-                            'owner_app': owner
-                        });
+                        // isCustomerSessionEnable must exist; its value is not changed here
+                        var sessionMinutes = parseInt($("#customer_session_minutes").val(), 10);
+                        if (loadedGlobalValue.minutesOfCustAppSession !== sessionMinutes || typeof loadedGlobalValue.isCustomerSessionEnable !== 'boolean') {
+                            var sessionUpdate = { minutesOfCustAppSession: sessionMinutes };
+                            if (typeof loadedGlobalValue.isCustomerSessionEnable !== 'boolean') {
+                                sessionUpdate.isCustomerSessionEnable = true;
+                            }
+                            await globalValueRef.set(sessionUpdate, { merge: true });
+                        }
+
+                        // The same document holds the policy texts: merged, and only when changed
+                        var mapKey = $("#google_map_key").val().trim();
+                        if (mapKey !== loadedMapKey) {
+                            await globalRef.set({ mapkey: mapKey }, { merge: true });
+                        }
 
                         await otherSettingsRef.set({
                             allow_for_all_petrol_pump: isAllowForAllPetrolPump
@@ -492,7 +649,9 @@
                             etaWindowMinutes: parseInt($("#booking_eta_window_minutes").val(), 10),
                             defaultRatePerHour: parseFloat($("#booking_default_rate_per_hour").val()),
                             qrRefreshSeconds: parseInt($("#booking_qr_refresh_seconds").val(), 10),
-                            qrMaxAgeMinutes: parseInt($("#booking_qr_max_age_minutes").val(), 10)
+                            qrMaxAgeMinutes: parseInt($("#booking_qr_max_age_minutes").val(), 10),
+                            stationRadiusKm: parseFloat($("#booking_station_radius_km").val()),
+                            bookingRadiusKm: parseFloat($("#booking_booking_radius_km").val())
                         }, { merge: true });
 
                         await database.collection('settings').doc("contactUs").update({
@@ -681,7 +840,54 @@
                 if (!isWholeNumber(qrMaxAgeMinutes) || parseInt(qrMaxAgeMinutes, 10) < 1 || parseInt(qrMaxAgeMinutes, 10) < parseInt(qrRefreshSeconds, 10) / 60) {
                     return "{{ trans('lang.booking_qr_max_age_minutes_error') }}";
                 }
+                var stationRadiusKm = $("#booking_station_radius_km").val();
+                var bookingRadiusKm = $("#booking_booking_radius_km").val();
+                if (stationRadiusKm === '' || isNaN(stationRadiusKm) || parseFloat(stationRadiusKm) <= 0 || parseFloat(stationRadiusKm) > 500) {
+                    return "{{ trans('lang.booking_station_radius_km_error') }}";
+                }
+                if (bookingRadiusKm === '' || isNaN(bookingRadiusKm) || parseFloat(bookingRadiusKm) <= 0 || parseFloat(bookingRadiusKm) > parseFloat(stationRadiusKm)) {
+                    return "{{ trans('lang.booking_booking_radius_km_error') }}";
+                }
                 return '';
+            }
+
+            function enteredAppVersion(key) {
+                return {
+                    version: $("#" + key + "_version").val().trim(),
+                    link: $("#" + key + "_link").val().trim(),
+                    isActive: $("#" + key + "_active").is(':checked')
+                };
+            }
+
+            // The session time, and the iOS apps: all empty (no iOS build), or version and link
+            function validateSessionAndVersions() {
+                var minutes = String($("#customer_session_minutes").val()).trim();
+                if (!/^\d+$/.test(minutes) || parseInt(minutes, 10) < 1) {
+                    return "{{ trans('lang.customer_session_minutes_error') }}";
+                }
+                var incomplete = APP_VERSION_KEYS.some(function(key) {
+                    var app = enteredAppVersion(key);
+                    var used = key.indexOf('ios_') !== 0 || loadedVersions[key] || app.version !== '' || app.link !== '' || app.isActive;
+                    return used && (app.version === '' || app.link === '');
+                });
+                return incomplete ? "{{ trans('lang.app_version_incomplete_error') }}" : '';
+            }
+
+            // settings/update_app as field paths, only for the fields that differ from the loaded ones
+            function appVersionUpdate(loaded) {
+                var update = {};
+                APP_VERSION_KEYS.forEach(function(key) {
+                    var app = enteredAppVersion(key);
+                    if (!loaded[key] && app.version === '' && app.link === '' && !app.isActive) {
+                        return;
+                    }
+                    ['version', 'link', 'isActive'].forEach(function(field) {
+                        if (!loaded[key] || loaded[key][field] !== app[field]) {
+                            update[key + '.' + field] = app[field];
+                        }
+                    });
+                });
+                return update;
             }
 
             jQuery(".pending-user-reset-fuel-btn").on("click", function() {

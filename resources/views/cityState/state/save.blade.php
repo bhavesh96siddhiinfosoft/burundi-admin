@@ -56,6 +56,8 @@
                                         <div class="col-7">
                                             <div class="input-group">
                                                 <input type="text" class="form-control" id="new_city_name" placeholder="{{trans('lang.enter_city_name')}}">
+                                                <input type="text" inputmode="decimal" class="form-control" id="new_city_latitude" placeholder="{{trans('lang.latitude')}}">
+                                                <input type="text" inputmode="decimal" class="form-control" id="new_city_longitude" placeholder="{{trans('lang.longitude')}}">
                                                 <div class="input-group-append mt-2">
                                                     <button class="btn btn-primary" type="button" id="add_city_btn">
                                                         <i class="fa fa-plus"></i> {{trans('lang.add')}}
@@ -63,8 +65,9 @@
                                                 </div>
                                             </div>
                                             <div class="form-text text-muted">
-                                                {{ trans("lang.city_name_help") }}
+                                                {{ trans("lang.city_name_help") }} {{ trans("lang.city_location_help") }}
                                             </div>
+                                            <div class="form-text text-muted" id="new_city_location_link"></div>
                                         </div>
                                     </div>
 
@@ -76,7 +79,8 @@
                                                 <table class="table table-striped" id="cities_table">
                                                     <thead>
                                                         <tr>
-                                                            <th width="70%">{{trans('lang.city_name')}}</th>
+                                                            <th width="40%">{{trans('lang.city_name')}}</th>
+                                                            <th width="30%">{{trans('lang.location')}}</th>
                                                             <th width="20%">{{trans('lang.status')}}</th>
                                                             <th width="10%">{{trans('lang.actions')}}</th>
                                                         </tr>
@@ -123,6 +127,16 @@
                         <input type="text" class="form-control" id="edit_city_name">
                     </div>
                     <div class="form-group">
+                        <label>{{trans('lang.latitude')}}</label>
+                        <input type="text" inputmode="decimal" class="form-control" id="edit_city_latitude">
+                    </div>
+                    <div class="form-group">
+                        <label>{{trans('lang.longitude')}}</label>
+                        <input type="text" inputmode="decimal" class="form-control" id="edit_city_longitude">
+                        <div class="form-text text-muted" id="edit_city_location_link"></div>
+                        <div class="text-danger" id="edit_city_error"></div>
+                    </div>
+                    <div class="form-group">
                         <div class="form-check">
                             <input type="checkbox" class="form-check-input" id="edit_city_active">
                             <label class="form-check-label" for="edit_city_active">{{trans('lang.active')}}</label>
@@ -139,13 +153,17 @@
 @endsection
 
 @section('scripts')
+    @include('owners.location_functions')
     <script>
         var database = firebase.firestore();
         var requestId = "{{$id}}";
         var cities = []; // Array to hold cities (both temporary and saved)
         var isEditing = requestId !== '';
+        var refreshEditLocation = function () {};
 
         $(document).ready(function () {
+            bindLocationInputs('#new_city_latitude', '#new_city_longitude', '#new_city_location_link');
+            refreshEditLocation = bindLocationInputs('#edit_city_latitude', '#edit_city_longitude', '#edit_city_location_link');
             // Highlight active menu
             $('.states_sub_menu li').each(function () {
                 var url = $(this).find('a').attr('href');
@@ -243,6 +261,7 @@
                             const city = doc.data();
                             city.isNew = false; // Mark as existing city
                             city.firestoreId = city.id; // Keep original Firestore ID
+                            city.loadedLocation = { latitude: city.latitude, longitude: city.longitude };
                             cities.push(city);
                         });
                     }
@@ -274,6 +293,12 @@
                 return;
             }
             
+            const location = readLocation($('#new_city_latitude').val(), $('#new_city_longitude').val());
+            if (location.error) {
+                showError(location.error);
+                return;
+            }
+
             const cityId = database.collection("tmp").doc().id;
             const cityData = {
                 id: cityId,
@@ -281,6 +306,10 @@
                 enable: true,
                 isNew: true // Mark as new city
             };
+            if (!location.empty) {
+                cityData.latitude = location.latitude;
+                cityData.longitude = location.longitude;
+            }
             
             // If editing, add state_id
             if (isEditing) {
@@ -288,7 +317,8 @@
             }
             
             cities.push(cityData);
-            $('#new_city_name').val('');
+            $('#new_city_name, #new_city_latitude, #new_city_longitude').val('');
+            $('#new_city_location_link').html('');
             updateCitiesTable();
             showSuccess("{{trans('lang.city_added_temp')}}");
         }
@@ -300,6 +330,10 @@
                 $('#edit_city_id').val(cityIndex); // Store index instead of ID
                 $('#edit_city_name').val(city.name);
                 $('#edit_city_active').prop('checked', city.enable);
+                $('#edit_city_latitude').val(city.latitude === undefined || city.latitude === null ? '' : city.latitude);
+                $('#edit_city_longitude').val(city.longitude === undefined || city.longitude === null ? '' : city.longitude);
+                $('#edit_city_error').text('');
+                refreshEditLocation();
                 $('#editCityModal').modal('show');
             }
         }
@@ -327,7 +361,16 @@
                 return;
             }
             
+            const location = readLocation($('#edit_city_latitude').val(), $('#edit_city_longitude').val());
+            if (location.error) {
+                // Inside the window: the page's message is behind it
+                $('#edit_city_error').text(location.error);
+                return;
+            }
+
             // Update the city in array
+            cities[cityIndex].latitude = location.empty ? undefined : location.latitude;
+            cities[cityIndex].longitude = location.empty ? undefined : location.longitude;
             cities[cityIndex].name = cityName;
             cities[cityIndex].enable = isActive;
             cities[cityIndex].isUpdated = true; // Mark as updated
@@ -381,6 +424,7 @@
                             ${city.name}
                             ${city.isNew ? ' <small class="text-muted">(New)</small>' : ''}
                         </td>
+                        <td>${hasLocation(city) ? locationLinkHtml(city.latitude, city.longitude) : '<span class="badge badge-secondary">{{trans("lang.location_missing")}}</span>'}</td>
                         <td>${statusBadge}</td>
                         <td>
                             <button class="btn btn-sm btn-info edit-city-btn" data-index="${index}">
@@ -492,16 +536,22 @@
                         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
                     };
                     
+                    if (hasLocation(city)) {
+                        cityData.latitude = city.latitude;
+                        cityData.longitude = city.longitude;
+                    }
+
                     const cityRef = database.collection('cities').doc(cityId);
                     batch.set(cityRef, cityData);
                 } else if (city.isUpdated && city.firestoreId) {
                     // Update existing city
                     const cityRef = database.collection('cities').doc(city.firestoreId);
-                    batch.update(cityRef, {
+                    const location = hasLocation(city) ? { empty: false, latitude: city.latitude, longitude: city.longitude } : { empty: true };
+                    batch.update(cityRef, Object.assign({
                         name: city.name,
                         enable: city.enable,
                         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-                    });
+                    }, locationUpdate(city.loadedLocation, location) || {}));
                 }
             }
             

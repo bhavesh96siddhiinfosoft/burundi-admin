@@ -358,6 +358,14 @@
         return text;
     }
 
+    // The delete question, with how many served visits (the customers' booking history) will disappear
+    async function distributionDeleteConfirmText(distributionId) {
+        var snapshot = await database.collection('booking_registrations').where('distributionId', '==', distributionId).get();
+        var served = snapshot.docs.filter(function (doc) { return doc.data().status === 'served'; }).length;
+        return "{{ trans('lang.distribution_delete_confirm') }}" +
+            (served > 0 ? ' ' + "{{ trans('lang.distribution_delete_served') }}".replace(':count', served) : '');
+    }
+
     /**
      * Deletes a closed (completed or cancelled) distribution and its booking_registrations (1.4).
      * The registrations go first, so a failure leaves the distribution in place and Delete can run again.

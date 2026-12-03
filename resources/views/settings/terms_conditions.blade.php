@@ -69,15 +69,11 @@
             jQuery("#overlay").show();
             ref.get().then(async function (snapshots) {
                 var termsAndCondition = snapshots.data();
-                if (termsAndCondition.hasOwnProperty('termsAndConditions') && termsAndCondition.termsAndConditions != undefined) {
+                // Opening the page writes nothing: this document also holds the map key and the other texts
+                if (termsAndCondition != undefined && termsAndCondition.termsAndConditions != undefined) {
                     $('#terms_and_conditions').summernote("code", termsAndCondition.termsAndConditions);
 
                 }
-                else{
-                    console.log('hii');
-                    database.collection('settings').doc('global').set({ 'termsAndConditions': '' });
-                }
-                
             });
             jQuery("#overlay").hide();
         } catch (error) {
@@ -108,7 +104,7 @@
                 window.scrollTo(0, 0);
             } 
             else {
-                database.collection('settings').doc('global').update({ 'termsAndConditions': terms_and_conditions }).then(function (result) {
+                database.collection('settings').doc('global').set({ 'termsAndConditions': terms_and_conditions }, { merge: true }).then(function (result) {
                      logFirebaseActivity('{{trans("lang.terms_and_conditions")}} {{trans("lang.updated")}}');
                     window.location.href = '{{ route("settings.termsAndConditions")}}';
                 })

@@ -11,11 +11,6 @@
         return Number(((parseFloat(stored) || 0) + (parseFloat(added) || 0)).toFixed(8));
     }
 
-    // Keep each value's type: the panel and the apps store text
-    function quotaSameType(original, value) {
-        return typeof original === 'number' ? Number(value) : String(value);
-    }
-
     // The fuels whose total differs from the one the page loaded
     function quotaChangedFuels(loaded, entered) {
         return QUOTA_FUELS.filter(function (fuel) {
@@ -44,7 +39,8 @@
                         throw new Error("{{ trans('lang.fuel_quota_changed_error') }}".replace(':fuel', fuel));
                     }
                     var changed = change(fuel, live);
-                    values = { total: quotaSameType(live.total, changed.total), available: quotaSameType(live.available, changed.available) };
+                    // The apps need text here
+                    values = { total: String(changed.total), available: String(changed.available) };
                     update[fuel + '.name'] = fuel;
                     update[fuel + '.total'] = values.total;
                     update[fuel + '.available'] = values.available;

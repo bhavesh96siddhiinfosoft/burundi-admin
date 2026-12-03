@@ -82,6 +82,15 @@
                             <div id="data-table_processing" class="dataTables_processing panel panel-default" style="display: none;">Processing...
                             </div>
 
+                            <div class="row">
+                                <div class="col-md-4">
+                                    <select id="location_filter" class="form-control">
+                                        <option value="">{{ trans('lang.location_filter_all') }}</option>
+                                        <option value="missing" data-label="{{ trans('lang.location_filter_missing') }}">{{ trans('lang.location_filter_missing') }}</option>
+                                        <option value="missing_booking" data-label="{{ trans('lang.location_filter_missing_booking') }}">{{ trans('lang.location_filter_missing_booking') }}</option>
+                                    </select>
+                                </div>
+                            </div>
                             <div class="table-responsive m-t-10">
 
                                 <table id="example24" class="display nowrap table table-hover table-striped table-bordered table table-striped" cellspacing="0" width="100%">
@@ -100,6 +109,7 @@
                                             <th>{{ trans('lang.last_fuel_allocated') }}</th>
                                             <th>{{ trans('lang.fuel_quota') }}</th>
                                             <th>{{ trans('lang.document_verification') }}</th>
+                                            <th>{{ trans('lang.location') }}</th>
                                             <th>{{ trans('lang.is_booking') }}</th>
                                             <th>{{ trans('lang.actions') }}</th>
 
@@ -157,6 +167,10 @@
                     </div>
                     <!-- <img class="img-responsive" src="" /> -->
                 </div>
+                <div class="px-3 pb-2">
+                    <strong>{{ trans('lang.location') }}:</strong> <span id="document_location"></span>
+                    <div class="form-text text-muted">{{ trans('lang.document_location_help') }}</div>
+                </div>
                 <div class="modal-footer">
                     <div class="modal-footer">
                         <div class="approveBtnDiv"><button type="button" class="btn btn-primary" data-dismiss="modal" id="approveDocBtn">{{ trans('lang.approve') }}</button></div>
@@ -169,6 +183,7 @@
 @endsection
 
 @section('scripts')
+    @include('owners.location_functions')
     <script type="text/javascript">
         var database = firebase.firestore();
         var type = "{{ $type }}";
@@ -217,13 +232,23 @@
 
                 }
 
+                // The location filter, on the state kept on each row
+                $.fn.dataTable.ext.search.push(function(settings, data, index) {
+                    var row = settings.nTable.id === 'example24' ? settings.aoData[index].nTr : null;
+                    var filter = $('#location_filter').val();
+                    return !row || !filter || locationRowMatches(filter, row.getAttribute('data-location'), row.getAttribute('data-booking'));
+                });
+                $('#location_filter').on('change', function() {
+                    $('#example24').DataTable().draw();
+                });
+
                 $('#example24').DataTable({
                     order: [
                         (checkDeletePermission) ? [2, 'asc'] : [1, 'asc']
                     ],
                     columnDefs: [{
                         orderable: false,
-                        targets: (checkDeletePermission) ? [0, 1, 6, 7, 8, 9] : [0, 5, 6, 7, 8]
+                        targets: (checkDeletePermission) ? [0, 1, 6, 7, 8, 9, 10] : [0, 5, 6, 7, 8, 9]
                     }, ],
                     "language": {
                         "zeroRecords": "{{ trans('lang.no_record_found') }}",
@@ -231,6 +256,7 @@
                     },
                     // responsive: true
                 });
+                updateLocationCounts();
                 jQuery("#overlay").hide();
             });
         });
@@ -273,6 +299,25 @@
             return label ? '<sup class="badge ' + label.badge + ' owner-booking-label" data-state="' + state + '"><i class="fa ' + label.icon + '"></i> ' + label.text + '</sup>' : '';
         }
 
+        function locationRowMatches(filter, location, booking) {
+            return location === 'missing' && (filter === 'missing' || booking === 'on');
+        }
+
+        // How many stations each filter shows
+        function updateLocationCounts() {
+            var rows = $('#example24').DataTable().rows().nodes().toArray();
+            $('#location_filter option').each(function() {
+                var filter = $(this).val();
+                if (!filter) {
+                    return;
+                }
+                var count = rows.filter(function(row) {
+                    return locationRowMatches(filter, row.getAttribute('data-location'), row.getAttribute('data-booking'));
+                }).length;
+                $(this).text($(this).attr('data-label') + ' (' + count + ')');
+            });
+        }
+
         async function buildHTML(snapshots) {
             var html = '';
             await Promise.all(snapshots.docs.map(async (listval) => {
@@ -286,7 +331,7 @@
         async function getListData(val) {
             var html = '';
 
-            html = html + '<tr>';
+            html = html + '<tr data-location="' + (hasLocation(val) ? 'set' : 'missing') + '" data-booking="' + (val.IsBooking === true ? 'on' : 'off') + '">';
             var id = val.id;
             var route1 = '{{ route('owners.edit', ':id') }}';
             route1 = route1.replace(':id', id);
@@ -367,6 +412,9 @@
                 html = html + '<td class="action-btn"><a href="javascript:void(0)" class="btn btn-primary btn-sm" name="show-documents" data-verified="false" id="' + val.id + '">{{ trans('lang.verify_document') }}</a></td>';
 
             }
+            html = html + '<td>' + (hasLocation(val)
+                ? '<span class="badge badge-success">{{ trans('lang.location_set') }}</span><br><small>' + locationLinkHtml(val.latitude, val.longitude) + '</small>'
+                : '<span class="badge badge-secondary">{{ trans('lang.location_missing') }}</span>') + '</td>';
             // IsBooking: on only when the owner document has IsBooking == true (a station without the field is off)
             html = html + '<td><label class="switch"><input type="checkbox" class="owner-is-booking" data-id="' + id + '"' + (val.IsBooking === true ? ' checked' : '') +
                 '><span class="slider round"></span></label></td>';
@@ -390,11 +438,18 @@
             var checkbox = $(this);
             var ownerId = checkbox.attr('data-id');
             var isBooking = checkbox.is(':checked');
+            // Without a location the station counts as being at its city's centre, or at any distance
+            if (isBooking && checkbox.closest('tr').attr('data-location') === 'missing' && !confirm("{{ trans('lang.location_missing_booking_confirm') }}")) {
+                checkbox.prop('checked', false);
+                return;
+            }
             checkbox.prop('disabled', true);
             database.collection('users').doc(ownerId).update({
                 'IsBooking': isBooking
             }).then(function() {
                 logFirebaseActivity('#' + ownerId + ' {{ trans("lang.owners") }} : {{ trans("lang.is_booking") }} ' + (isBooking ? 'true' : 'false'));
+                checkbox.closest('tr').attr('data-booking', isBooking ? 'on' : 'off');
+                updateLocationCounts();
                 checkbox.closest('tr').find('.owner-booking-state').html(bookingLabelHtml(ownerBookingState(ownerId, isBooking)));
             }).catch(function(error) {
                 console.error(error);
@@ -496,6 +551,8 @@
                         $('#approveDocBtn').html("{{ trans('lang.approve') }}");
                         $('#approveDocBtn').prop('disabled', false);
                     }
+                    $('#document_location').html(hasLocation(data) ? locationLinkHtml(data.latitude, data.longitude)
+                        : '<span class="text-danger">{{ trans('lang.location_missing') }}</span>');
                     var images = [];
                     images.push(data.registrationCertificate.url);
                     if (data.hasOwnProperty('fuelStationImage') && data.fuelStationImage != '' && data.fuelStationImage != null) {

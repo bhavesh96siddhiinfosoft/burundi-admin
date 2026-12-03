@@ -61,6 +61,7 @@
                                             <th>{{ trans('lang.image') }}</th>
                                             <th>{{ trans('lang.name') }}</th>
                                             <th>{{ trans('lang.phone') }}</th>
+                                            <th>{{ trans('lang.location') }}</th>
                                             <th>{{ trans('lang.actions') }}</th>
 
                                         </tr>
@@ -92,6 +93,7 @@
 @endsection
 
 @section('scripts')
+    @include('owners.location_functions')
     <script type="text/javascript">
         var database = firebase.firestore();
 
@@ -163,6 +165,7 @@
             html = html + '<td>' + val.fullName + '</td>';
             html = html + '<td>' + '+' + (val.countryCode.includes('+') ? val.countryCode.slice(1) : val.countryCode) + '-' + val.mobileNumber + '</td>';
 
+            html = html + '<td>' + (hasLocation(val) ? locationLinkHtml(val.latitude, val.longitude) : '<span class="badge badge-secondary">{{ trans('lang.location_missing') }}</span>') + '</td>';
             html = html + '<td class="action-btn"><a href="javascript:void(0)" id="' + id + '" name="restore-customer"><i class="fa fa-refresh action-btn"></i></a>';
             html = html + '<a id="' + val.id + '" name="owner-delete" class="do_not_delete" href="javascript:void(0)"><i class="fa fa-trash"></i></a>';
 

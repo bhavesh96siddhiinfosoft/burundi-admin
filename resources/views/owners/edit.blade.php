@@ -147,6 +147,22 @@
                                     </div>
                                 </div>
                                 <div class="form-group row width-50">
+                                    <label class="col-3 control-label">{{ trans('lang.latitude') }}</label>
+                                    <div class="col-7">
+                                        <input type="text" inputmode="decimal" class="form-control" id="station_latitude" placeholder="-3.382200">
+                                        <div class="form-text text-muted">
+                                            {{ trans('lang.station_location_edit_help') }}
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="form-group row width-50">
+                                    <label class="col-3 control-label">{{ trans('lang.longitude') }}</label>
+                                    <div class="col-7">
+                                        <input type="text" inputmode="decimal" class="form-control" id="station_longitude" placeholder="29.364400">
+                                        <div class="form-text text-muted" id="station_location_link"></div>
+                                    </div>
+                                </div>
+                                <div class="form-group row width-50">
                                     <label class="col-3 control-label">{{ trans('lang.select_fuel_type') }}<span class="required-field"></span></label>
 
                                     <div id="fuel_type_div"></div>
@@ -209,6 +225,7 @@
 @endsection
 
 @section('scripts')
+@include('owners.location_functions')
     <script>
         var id = "<?php echo $id; ?>";
         var database = firebase.firestore();
@@ -241,6 +258,8 @@
         var lastOtherCapacity = '';
         // The station's fuels as loaded, to know on save which ones the admin changed
         var loadedFuel = [];
+        var loadedLocation = {};
+        var refreshLocation = function() {};
         $('.phone_code').select2();
         var fueltypeRef = database.collection('fuel_type').where('enable', '==', true);
         var allocatedPetrolDate = '';
@@ -390,6 +409,10 @@
                 allocatedFuelDate = user.allocatedFuelDate;
 
                 loadedFuel = JSON.parse(JSON.stringify(user.fuel || []));
+                loadedLocation = { latitude: user.latitude, longitude: user.longitude };
+                $('#station_latitude').val(user.latitude === undefined || user.latitude === null ? '' : user.latitude);
+                $('#station_longitude').val(user.longitude === undefined || user.longitude === null ? '' : user.longitude);
+                refreshLocation = bindLocationInputs('#station_latitude', '#station_longitude', '#station_location_link');
                 user.fuel.forEach(element => {
                     $('#' + element.name).prop('checked', true);
                     $('#' + element.name + '_capacity').val(element.totalFuelQuota);
@@ -486,7 +509,10 @@
 
                         if (capacityVal == '') {
                             checkEmptyCapacityValCount++;
-                        } else if (parseInt(capacityVal) > parseInt(ownerCapacity)) {
+                        } else if (isNaN(capacityVal)) {
+                            // The apps need text that is a number, never anything else
+                            checkEmptyCapacityValCount++;
+                        } else if (parseInt(ownerCapacity) > 0 && parseInt(capacityVal) > parseInt(ownerCapacity)) {
                             checkCapacityGreaterCount++;
                         } else {
                         
@@ -568,6 +594,11 @@
                     $(".error_top").html("");
                     $(".error_top").append("<p>{{ trans('lang.fuel_station_name_help') }}</p>");
                     window.scrollTo(0, 0);
+                } else if (readLocation($('#station_latitude').val(), $('#station_longitude').val()).error) {
+                    $(".error_top").show();
+                    $(".error_top").html("");
+                    $(".error_top").append($("<p></p>").text(readLocation($('#station_latitude').val(), $('#station_longitude').val()).error));
+                    window.scrollTo(0, 0);
                 } else if (checkCapacityGreaterCount > 0) {
                     $(".error_top").show();
                     $(".error_top").html("");
@@ -584,6 +615,12 @@
                     $(".error_top").append("<p>{{ trans('lang.allocate_fuel_capacity_err') }}</p>");
                     window.scrollTo(0, 0);
                 } else {
+                    // Only a changed location is written
+                    var changedLocation = locationUpdate(loadedLocation, readLocation($('#station_latitude').val(), $('#station_longitude').val()));
+                    if (changedLocation && $('#station_latitude').val().trim() === '' && !confirm("{{ trans('lang.station_location_remove_confirm') }}")) {
+                        return;
+                    }
+                    Object.assign(updateData, changedLocation || {});
                     var checkPhone = await checkPhoneNumberExist(phone);
                     if (checkPhone != true) {
                         jQuery("#overlay").show();
@@ -643,6 +680,14 @@
             })
         })
 
+        // The tank capacity as the apps need it: text, "0" when it is not set
+        function capacityText(live, entered) {
+            var value = [live, entered].find(function(item) {
+                return item !== undefined && item !== null && String(item).trim() !== '' && !isNaN(item);
+            });
+            return value === undefined ? '0' : String(value);
+        }
+
         /**
          * The station's fuels after the admin's changes, starting from the live stock: the employee app lowers one
          * fuel's stock at every fill, so a fuel the admin did not change keeps its live values.
@@ -672,16 +717,14 @@
                 }
                 var totalChanged = entry.isNewAllocation || String(entry.total) !== totalOf(loaded);
                 if (!totalChanged) {
-                    fuel.push(live.fuelCapacity === undefined || live.fuelCapacity === '' || live.fuelCapacity === null
-                        ? Object.assign({}, live, { fuelCapacity: entry.capacity == '' ? entry.total : entry.capacity })
-                        : live);
+                    fuel.push(Object.assign({}, live, { fuelCapacity: capacityText(live.fuelCapacity, entry.capacity) }));
                     return;
                 }
                 if (totalOf(live) !== totalOf(loaded)) {
                     throw new Error("{{ trans('lang.owner_fuel_changed_error') }}".replace(':fuel', entry.name));
                 }
-                var capacity = live.fuelCapacity !== undefined && live.fuelCapacity !== null && live.fuelCapacity !== '' ? live.fuelCapacity : entry.capacity;
-                if (parseInt(entry.total) > parseInt(capacity)) {
+                var capacity = capacityText(live.fuelCapacity, entry.capacity);
+                if (parseInt(capacity) > 0 && parseInt(entry.total) > parseInt(capacity)) {
                     throw new Error("{{ trans('lang.allocate_fuel_capacity_grater_err') }}");
                 }
                 if (entry.isNewAllocation) {
@@ -706,9 +749,9 @@
                     allocations.push({ entry: entry, lastTotal: '', lastAvailable: '' });
                 }
                 fuel.push({
-                    availableFuelQuota: entry.isNewAllocation ? entry.total : '',
+                    availableFuelQuota: entry.isNewAllocation ? entry.total : '0',
                     fuelTypeId: entry.fuelTypeId,
-                    fuelCapacity: entry.isNewAllocation ? entry.capacity : (entry.capacity == '' ? entry.total : entry.capacity),
+                    fuelCapacity: capacityText(undefined, entry.capacity),
                     name: entry.name,
                     totalFuelQuota: entry.total
                 });

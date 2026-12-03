@@ -65,10 +65,8 @@
             jQuery("#overlay").show();
             ref.get().then(async function (snapshots) {
                 var globalSetting = snapshots.data();
-                if (globalSetting == undefined) {
-                    database.collection('settings').doc('global').set({ 'aboutUs': '' });
-                }
-                if (globalSetting.aboutUs) {
+                // Opening the page writes nothing: this document also holds the map key and the other texts
+                if (globalSetting != undefined && globalSetting.aboutUs) {
                     $('#about_us').summernote("code", globalSetting.aboutUs);
                 }
             });
@@ -101,7 +99,7 @@
                 $(".error_top").append("<p>{{trans('lang.about_us_error')}}</p>");
                 window.scrollTo(0, 0);
             } else {
-                database.collection('settings').doc('global').update({ 'aboutUs': about_us }).then(function (result) {
+                database.collection('settings').doc('global').set({ 'aboutUs': about_us }, { merge: true }).then(function (result) {
                           logFirebaseActivity('{{trans("lang.about_us")}} {{trans("lang.updated")}}');
                     window.location.href = '{{ route("settings.aboutus")}}';
                 })

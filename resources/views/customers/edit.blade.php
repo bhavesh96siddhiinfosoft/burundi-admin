@@ -498,6 +498,11 @@
                 $('.other_detail_div').addClass('d-none');
                 $('#other_detail').val(users.fuelTypeDesc);
             }
+            if($('input[name="fuel_type"]:checked').val()=='Other') {
+                $('.other_detail_div').removeClass('d-none');
+                $('#other_detail').val(users.fuelTypeDesc || '');
+            }
+            loadedVehicle={ vehicleId: users.vehicleId||'', vehicleNumber: String(users.vehicleNumber||'').toUpperCase(), fuelTypeId: users.fuelTypeId||'', fuelTypeDesc: users.fuelTypeDesc||'' };
             jQuery("#overlay").hide();
         });
 
@@ -562,6 +567,58 @@
 
 
     });
+    // A booking belongs to the vehicle's fuel and category: these fields can't change while the customer is booked or
+    // waiting (the customer app refuses it too)
+    var loadedVehicle=null;
+
+    function vehicleChanged(entered) {
+        return !loadedVehicle||Object.keys(loadedVehicle).some(function(field) {
+            return String(entered[field]||'')!==loadedVehicle[field];
+        });
+    }
+
+    // Why the customer is not free, or ''. get(ref) reads a document, inside or outside a transaction.
+    async function customerBookingReason(get) {
+        var pointer=await get(database.collection('booking_customers').doc(id));
+        if(!pointer.exists) {
+            return '';
+        }
+        var booking=pointer.data();
+        if(booking.activeDistributionId) {
+            var snapshots=await Promise.all([
+                get(database.collection('distributions').doc(booking.activeDistributionId)),
+                get(database.collection('booking_registrations').doc(booking.activeDistributionId+'_'+id))
+            ]);
+            var open=snapshots[0].exists&&['completed','cancelled'].indexOf(snapshots[0].data().status||'scheduled')===-1;
+            var active=snapshots[1].exists&&['registered','turn_approaching','called'].indexOf(snapshots[1].data().status)!==-1;
+            if(open&&active) {
+                return "{{trans('lang.customer_booked_error')}}".replace(':station',function() { return snapshots[0].data().stationName||''; });
+            }
+        }
+        if(booking.activeWaitingId) {
+            var waiting=await get(database.collection('booking_waiting').doc(booking.activeWaitingId));
+            if(waiting.exists&&waiting.data().status==='waiting') {
+                return "{{trans('lang.customer_waiting_error')}}".replace(':station',function() { return waiting.data().stationName||''; });
+            }
+        }
+        return '';
+    }
+
+    // Saves the customer; when the vehicle or fuel changed, only while the customer is free (checked in the transaction)
+    async function saveCustomer(update) {
+        var customerRef=database.collection('users').doc(id);
+        if(!vehicleChanged(update)) {
+            return customerRef.update(update);
+        }
+        return database.runTransaction(async function(transaction) {
+            var reason=await customerBookingReason(function(ref) { return transaction.get(ref); });
+            if(reason) {
+                throw new Error(reason);
+            }
+            transaction.update(customerRef,update);
+        });
+    }
+
     $(".save_user_btn").click(async function() {
 
         var fullName=$(".full_name").val();
@@ -579,7 +636,7 @@
         var fuelTypeId=$("input[type='radio'][name='fuel_type']:checked").attr('data-id');
         var password=btoa($('.password').val());
         var engine_capacity=$('#engine_capacity').val();
-        if(fuel_type=='other') {
+        if(fuel_type=='Other') {
             var fuelTypeDetail=$('#other_detail').val();
         } else {
             var fuelTypeDetail='';
@@ -708,6 +765,23 @@
 
         else {
             $('#overlay').show();
+            // Before the photos are uploaded; checked again when saving
+            var bookingReason='';
+            if(vehicleChanged({ vehicleId: vehicle_id, vehicleNumber: vehicleNo.toString().toUpperCase(), fuelTypeId: fuelTypeId, fuelTypeDesc: fuelTypeDetail })) {
+                try {
+                    bookingReason=await customerBookingReason(function(ref) { return ref.get(); });
+                } catch(error) {
+                    bookingReason=error.message;
+                }
+            }
+            if(bookingReason) {
+                jQuery("#overlay").hide();
+                $(".error_top").show();
+                $(".error_top").html("");
+                $(".error_top").append($("<p></p>").text(bookingReason));
+                window.scrollTo(0,0);
+                return;
+            }
             var checkPhone=await checkPhoneNumberExist(phone);
             var checkVehNo=await checkVehicleNoExists(vehicleNo);
             if(checkPhone!=true) {
@@ -718,7 +792,7 @@
                         storeImageData().then(IMG => {
                             storeRegNoImage().then(BusinessImage => {
                                 storeRegCertificateImage().then(CertiImage => {
-                                    database.collection('users').doc(id).update({
+                                    saveCustomer({
                                         'fullName': fullName,
                                         'countryCode': countryCode,
                                         'mobileNumber': phone,
@@ -748,6 +822,12 @@
                                     }).then(async function(result) {
                                         logFirebaseActivity('#' + id + ' Customer Updated');
                                         window.location.href='{{ route("customers")}}';
+                                    }).catch(function(error) {
+                                        jQuery("#overlay").hide();
+                                        $(".error_top").show();
+                                        $(".error_top").html("");
+                                        $(".error_top").append($("<p></p>").text(error.message));
+                                        window.scrollTo(0,0);
                                     });
                                 }).catch(function(error) {
                                     jQuery("#overlay").hide();

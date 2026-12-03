@@ -61,10 +61,8 @@
                 jQuery("#overlay").show();
                 ref.get().then(async function (snapshots) {
                     var globalSetting = snapshots.data();
-                    if (globalSetting == undefined) {
-                        database.collection('settings').doc('global').set({ 'contactUs':'' });
-                    }
-                    if(globalSetting.contactUs)
+                    // Opening the page writes nothing: this document also holds the map key and the other texts
+                    if(globalSetting != undefined && globalSetting.contactUs)
                     {
                         $('#contact_us').summernote("code", globalSetting.contactUs);
                     }
@@ -98,7 +96,7 @@
                     $(".error_top").append("<p>{{trans('lang.contact_us_error')}}</p>");
                     window.scrollTo(0, 0);
                 }else{
-                    database.collection('settings').doc('global').update({'contactUs':contact_us}).then(function(result) {
+                    database.collection('settings').doc('global').set({'contactUs':contact_us}, { merge: true }).then(function(result) {
                           logFirebaseActivity('{{trans("lang.contact_us")}} {{trans("lang.updated")}}');
                         window.location.href = '{{ route("settings.contactUs")}}';
                     })

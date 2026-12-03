@@ -32,6 +32,9 @@
                                         <option value="">{{ trans('lang.distribution_select_station') }}</option>
                                     </select>
                                     <div class="form-text text-muted">{{ trans('lang.distribution_station_help') }}</div>
+                                    <div class="form-text text-warning d-none" id="dist_location_warning">
+                                        <i class="fa fa-exclamation-triangle"></i> {{ trans('lang.distribution_station_no_location') }}
+                                    </div>
                                 </div>
                             </div>
 
@@ -95,6 +98,7 @@
 @section('scripts')
 @include('distributions.status_functions')
 @include('distributions.waitlist_functions')
+@include('owners.location_functions')
 <script>
     var database = firebase.firestore();
     var owners = {};
@@ -223,6 +227,7 @@
             }
         });
         $('#dist_fuel').html(html);
+        $('#dist_location_warning').toggleClass('d-none', !owners[ownerId] || hasLocation(owners[ownerId]));
         renderFuelStock();
     }
 

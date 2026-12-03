@@ -129,6 +129,22 @@
                             </div>
                             
                             <div class="form-group row width-50">
+                                <label class="col-3 control-label">{{ trans('lang.latitude') }}<span class="required-field"></span></label>
+                                <div class="col-7">
+                                    <input type="text" inputmode="decimal" class="form-control" id="station_latitude" placeholder="-3.382200">
+                                    <div class="form-text text-muted">
+                                        {{ trans('lang.station_location_help') }}
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="form-group row width-50">
+                                <label class="col-3 control-label">{{ trans('lang.longitude') }}<span class="required-field"></span></label>
+                                <div class="col-7">
+                                    <input type="text" inputmode="decimal" class="form-control" id="station_longitude" placeholder="29.364400">
+                                    <div class="form-text text-muted" id="station_location_link"></div>
+                                </div>
+                            </div>
+                            <div class="form-group row width-50">
                                 <label class="col-3 control-label">{{trans('lang.select_fuel_type')}}<span
                                         class="required-field"></span></label>
 
@@ -175,6 +191,7 @@
 @endsection
 
 @section('scripts')
+@include('owners.location_functions')
 
 <script>
     var database = firebase.firestore();
@@ -192,6 +209,7 @@
     $('.phone_code').select2();
     var fueltypeRef = database.collection('fuel_type').where('enable', '==', true);
     $(document).ready(function () {
+        bindLocationInputs('#station_latitude', '#station_longitude', '#station_location_link');
         database.collection('states')
             .where('enable', '==', true)
             .where('isDeleted', '==', false)
@@ -299,6 +317,7 @@
         var cityId = $('#city_select_box').val();
         var password = btoa($('.password').val());
         var id = "<?php echo uniqid(); ?>";
+        var location = readLocation($('#station_latitude').val(), $('#station_longitude').val());
         var selectedCheckbox = false;
         var fuel = [];
         var checkCapacityGreaterCount = 0;
@@ -318,7 +337,10 @@
                 } else if (ownerCapacity=='') {
                      checkEmptyownerCapacityCount++;
                  } 
-                 else if (capacityVal > ownerCapacity) {
+                 else if (isNaN(capacityVal) || isNaN(ownerCapacity)) {
+                     checkEmptyCapacityValCount++;
+                 }
+                 else if (parseFloat(capacityVal) > parseFloat(ownerCapacity)) {
                     checkCapacityGreaterCount++;
                 } 
                 else {
@@ -394,6 +416,11 @@
             $(".error_top").html("");
             $(".error_top").append("<p>{{trans('lang.fuel_station_name_help')}}</p>");
             window.scrollTo(0, 0);
+        } else if (location.error || location.empty) {
+            $(".error_top").show();
+            $(".error_top").html("");
+            $(".error_top").append($("<p></p>").text(location.error || "{{trans('lang.station_location_required')}}"));
+            window.scrollTo(0, 0);
         } else if (checkEmptyownerCapacityCount > 0) {
             $(".error_top").show();
             $(".error_top").html("");
@@ -456,6 +483,10 @@
                         'fuelStationImage': DocumentImage,
                         'createdAt': createdAt,
                         'documentApproved': false,
+                        'isActive': true,
+                        'isDeletedAccount': false,
+                        'latitude': location.latitude,
+                        'longitude': location.longitude,
                         'role': 'owner',
                         'fuel': fuel,
                         'allocatedFuelDate': createdAt,

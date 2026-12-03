@@ -59,13 +59,10 @@
             return { error: 'capacity', capacity: capacity, available: available, newAvailable: newAvailable };
         }
 
-        // Keep each value's type: the panel stores text, the apps may store numbers
-        var sameType = function (original, value) {
-            return typeof original === 'string' ? String(value) : value;
-        };
+        // The apps need text here, whatever was stored before
         var updated = Object.assign({}, entry, {
-            availableFuelQuota: sameType(entry.availableFuelQuota, newAvailable),
-            totalFuelQuota: sameType(entry.totalFuelQuota, newTotal)
+            availableFuelQuota: String(newAvailable),
+            totalFuelQuota: String(newTotal)
         });
         var fuel = fuelArray.slice();
         fuel[index] = updated;

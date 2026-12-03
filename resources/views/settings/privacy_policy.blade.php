@@ -61,10 +61,8 @@
                 jQuery("#overlay").show();
                 ref.get().then(async function (snapshots) {
                     var globalSetting = snapshots.data();
-                    if (globalSetting == undefined) {
-                        database.collection('settings').doc('global').set({ 'privacyPolicy':'' });
-                    }
-                    if(globalSetting.privacyPolicy)
+                    // Opening the page writes nothing: this document also holds the map key and the other texts
+                    if(globalSetting != undefined && globalSetting.privacyPolicy)
                     {
                         $('#privacy_policy').summernote("code", globalSetting.privacyPolicy);
                     }
@@ -103,7 +101,7 @@
                     $(".error_top").append("<p>{{trans('lang.privacy_policy_error')}}</p>");
                     window.scrollTo(0, 0);
                 }else{
-                    database.collection('settings').doc('global').update({'privacyPolicy':privacy_policy}).then(function(result) {
+                    database.collection('settings').doc('global').set({'privacyPolicy':privacy_policy}, { merge: true }).then(function(result) {
                            logFirebaseActivity('{{trans("lang.privacy_policy")}} {{trans("lang.updated")}}');
                         window.location.href = '{{ route("settings.privacyPolicy")}}';
                     })
