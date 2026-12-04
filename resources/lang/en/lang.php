@@ -1165,6 +1165,7 @@ return [
     'distribution_delete_confirm' => 'Delete this distribution and its customer registrations? This cannot be undone.',
     'distribution_delete_served' => ':count served visit(s) will disappear from the booking history of the customers.',
     'distribution_delete_open_error' => 'Only a completed or cancelled distribution can be deleted. Current status: :status.',
+    'distribution_required_text' => 'These stations have IsBooking on but no open distribution, so their customers can only join the waiting list.',
     'distribution_created_title' => 'Distribution Created!',
     'distribution_created_text' => 'The status will be set to <strong>In Progress</strong> so employees can start serving booked customers.',
     'distribution_registered_short' => 'registered',

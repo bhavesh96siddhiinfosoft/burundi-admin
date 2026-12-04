@@ -2,13 +2,18 @@
 
 @section('content')
 <style>
-    /* Distributions still Scheduled, each with Set to In progress */
-    #scheduled_list li {
+    /* Distributions still Scheduled, each with Set to In progress; stations that need one, each with Create */
+    #scheduled_list li,
+    #required_list li {
         display: flex;
         align-items: center;
         justify-content: space-between;
         padding: 6px 0;
         border-top: 1px solid rgba(0, 0, 0, .08);
+    }
+    #required_list {
+        max-height: 260px;
+        overflow-y: auto;
     }
 </style>
 <div class="page-wrapper">
@@ -32,6 +37,13 @@
             <div class="card-body">
                 <div class="alert alert-danger error_top d-none" role="alert"></div>
                 <div class="alert alert-success success_top d-none" role="alert"></div>
+
+                <!-- Stations with IsBooking on and no open distribution, as on the Owners list -->
+                <div class="alert alert-danger d-none" id="required_alert" role="alert">
+                    <div class="font-weight-bold"><i class="fa fa-exclamation-triangle"></i> {{ trans('lang.fuel_distribution_required') }}</div>
+                    <div class="mb-2">{{ trans('lang.distribution_required_text') }}</div>
+                    <ul class="list-unstyled mb-0" id="required_list"></ul>
+                </div>
 
                 <!-- Distributions still Scheduled (for example just created in the owner app) -->
                 <div class="alert alert-info d-none" id="scheduled_alert" role="alert">
@@ -96,6 +108,7 @@
     $(document).ready(function () {
         loadDistributionFilters();
         loadDistributions();
+        loadRequiredStations();
         loadScheduledDistributions();
         $(document).on('click', '.distribution-start', function () {
             startDistribution($(this).attr('data-id'));
@@ -149,7 +162,7 @@
 
     var distributionLoadSequence = 0;
 
-    // Stations with IsBooking on (Owners list): the customer app shows only these, so an open distribution
+    // Stations with IsBooking on (Owners list), by id: the customer app shows only these, so an open distribution
     // at any other station is not visible to customers. Read once per page load.
     var bookingStationsPromise = null;
     function loadBookingStations() {
@@ -157,7 +170,7 @@
             bookingStationsPromise = database.collection('users').where('IsBooking', '==', true).get().then(function (snapshot) {
                 var stations = {};
                 snapshot.forEach(function (doc) {
-                    stations[doc.id] = true;
+                    stations[doc.id] = doc.data();
                 });
                 return stations;
             }).catch(function (error) {
@@ -252,6 +265,61 @@
         }
 
         jQuery("#overlay").hide();
+    }
+
+    // Scheduled to Distribution in progress; completed and cancelled ones are closed
+    var OPEN_DISTRIBUTION_STATUSES = ['scheduled', 'being_supplied', 'supplied', 'ready', 'in_progress'];
+
+    /**
+     * "Fuel Distribution Required!": every station with IsBooking on and no open distribution (the Owners list shows
+     * them with the same label), by name, each with Create distribution for that station. A station not approved yet
+     * can't get one, so it shows "not approved" instead. Hidden when there is none. Not affected by the filters.
+     */
+    async function loadRequiredStations() {
+        try {
+            var loaded = await Promise.all([
+                loadBookingStations(),
+                database.collection('distributions').where('status', 'in', OPEN_DISTRIBUTION_STATUSES).get(),
+                database.collection('cities').get()
+            ]);
+            var bookingStations = loaded[0] || {};
+            var openStations = {};
+            loaded[1].forEach(function (doc) {
+                openStations[doc.data().ownerId] = true;
+            });
+            var cityNames = {};
+            loaded[2].forEach(function (doc) {
+                cityNames[doc.id] = doc.data().name || '';
+            });
+
+            var stations = Object.keys(bookingStations).map(function (id) {
+                return Object.assign({}, bookingStations[id], { id: id });
+            }).filter(function (station) {
+                return station.isDeletedAccount !== true && !openStations[station.id];
+            });
+            var nameOf = function (station) {
+                return String(station.fuelStationName || station.fullName || station.id).trim();
+            };
+            stations.sort(function (a, b) {
+                return nameOf(a).localeCompare(nameOf(b));
+            });
+
+            var createRoute = '{{ route("distributions.create") }}';
+            $('#required_list').html(stations.map(function (station) {
+                var action = station.documentApproved === true
+                    ? '<a href="' + createRoute + '?station=' + encodeURIComponent(station.id) + '" class="btn btn-sm btn-primary ml-2">' +
+                        '<i class="fa fa-plus"></i> {{ trans("lang.distribution_create") }}</a>'
+                    : '<span class="badge badge-secondary ml-2">{{ trans("lang.distribution_station_not_approved") }}</span>';
+                var cityName = cityNames[station.cityId] || '';
+                return '<li><span><strong>' + escapeHtml(nameOf(station)) + '</strong>' +
+                    (cityName ? ' &middot; ' + escapeHtml(cityName) : '') + '</span>' + action + '</li>';
+            }).join(''));
+            $('#required_alert').toggleClass('d-none', stations.length === 0);
+            return stations;
+        } catch (error) {
+            console.error(error);
+            return [];
+        }
     }
 
     /**

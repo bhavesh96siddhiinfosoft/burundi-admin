@@ -200,6 +200,12 @@
             results[2].forEach(function (doc) {
                 fuelTypeNames[doc.id] = doc.data().name || '';
             });
+
+            // Opened from "Fuel Distribution Required!" on the Distributions list: that station is already chosen
+            var requestedStation = new URLSearchParams(window.location.search).get('station');
+            if (requestedStation && owners[requestedStation] && !blockedReasons(requestedStation).length) {
+                $('#dist_station').val(requestedStation).trigger('change');
+            }
         } catch (error) {
             console.error(error);
             showError(error.message);
