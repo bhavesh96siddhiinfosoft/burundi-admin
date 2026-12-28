@@ -305,11 +305,16 @@
                 showError(error.message);
             });
 
-        $('#dist_next_btn').on('click', function () {
+        $('#dist_next_btn').on('click', async function () {
             var nextStatus = $(this).attr('data-status');
-            if (!nextStatus) return;
-            var message = "{{ trans('lang.distribution_move_confirm') }}".replace(':status', distributionStatusLabel(nextStatus));
-            if (!confirm(message)) return;
+            if (!nextStatus || statusChangeRunning) return;
+            try {
+                if (!confirm(await moveConfirmText(nextStatus))) return;
+            } catch (error) {
+                console.error(error);
+                showError(error.message);
+                return;
+            }
             runStatusChange(nextStatus);
         });
 
@@ -466,6 +471,22 @@
         var quotaEditable = QUOTA_EDITABLE_STATUSES.indexOf(status) !== -1;
         $('#edit_quota_per_visit').prop('disabled', !quotaEditable);
         $('#edit_quota_per_visit_help').text(quotaEditable ? '' : "{{ trans('lang.distribution_quota_locked') }}");
+    }
+
+    // The question before a status change; completing says how many booked customers have not been served, because
+    // their bookings end with the distribution and an admin's completion can't be reopened
+    async function moveConfirmText(nextStatus) {
+        if (nextStatus === 'completed') {
+            var stillBooked = currentRegistrations
+                ? currentRegistrations.filter(function (registration) {
+                    return BOOKING_ACTIVE_STATUSES.indexOf(registration.status) !== -1;
+                }).length
+                : (await activeRegistrationsQuery(distributionId).get()).docs.length;
+            if (stillBooked > 0) {
+                return "{{ trans('lang.distribution_complete_booked_confirm') }}".replace(':count', stillBooked);
+            }
+        }
+        return "{{ trans('lang.distribution_move_confirm') }}".replace(':status', distributionStatusLabel(nextStatus));
     }
 
     async function runStatusChange(newStatus) {

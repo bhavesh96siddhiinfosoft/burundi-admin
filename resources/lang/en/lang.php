@@ -1109,6 +1109,7 @@ return [
     'distribution_not_found' => 'Distribution not found',
     'distribution_move_to' => 'Move to: :status',
     'distribution_move_confirm' => 'Move this distribution to :status? Every booked customer will be notified.',
+    'distribution_complete_booked_confirm' => 'WARNING: :count customer(s) are still booked here and have not been served. Completing the distribution ends their bookings, tells them that it has ended, and can not be undone. Complete it anyway?',
     'distribution_cancel_btn' => 'Cancel distribution',
     'distribution_cancel_confirm' => 'Cancel this distribution? Every booked customer will be notified and this cannot be undone.',
     'distribution_final_status_error' => 'The distribution is already :status and can no longer change.',
