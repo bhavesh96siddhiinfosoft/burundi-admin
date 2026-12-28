@@ -203,6 +203,16 @@
             </div>
         </div>
 
+        <!-- Closed with customers still booked: back on the waiting list -->
+        <div class="alert alert-warning d-none" id="dist_unserved">
+            <div class="d-flex justify-content-between align-items-center">
+                <span><i class="fa fa-users"></i> <span id="dist_unserved_text"></span></span>
+                <button type="button" class="btn btn-sm btn-primary ml-2" id="dist_return_btn">
+                    <i class="fa fa-undo"></i> {{ trans('lang.waitlist_return_btn') }}
+                </button>
+            </div>
+        </div>
+
         <!-- Registered customers -->
         <div class="card shadow-sm mb-4">
             <div class="card-header bg-light">
@@ -300,6 +310,7 @@
                 renderRegistrations(registrations);
                 if (currentDistribution) {
                     renderCounters(currentDistribution);
+                    renderUnserved(currentDistribution.status || 'scheduled');
                 }
             }, function (error) {
                 showError(error.message);
@@ -318,6 +329,7 @@
         refreshEditSpots = followFuelSpots({ capacity: '#edit_capacity_litres', quota: '#edit_quota_per_visit', spots: '#edit_total_spots', help: '#edit_fuel_spots' },
             function () { return currentDistribution ? parseInt(currentDistribution.registeredCount, 10) || 0 : 0; });
         $('#dist_import_btn').on('click', runWaitingImport);
+        $('#dist_return_btn').on('click', runWaitlistReturn);
         showCreatedMessage();
 
         $('#dist_delete_btn').on('click', async function () {
@@ -476,14 +488,18 @@
         runStatusChange(newStatus);
     }
 
+    // The customers booked here and not served, cancelled or lapsed (null until the registrations below are loaded)
+    function stillBookedCount() {
+        return currentRegistrations && currentRegistrations.filter(function (registration) {
+            return BOOKING_ACTIVE_STATUSES.indexOf(registration.status) !== -1;
+        }).length;
+    }
+
     // The question before a status change; completing or cancelling says how many booked customers have not been served,
     // because their bookings end with the distribution and neither can be undone
     async function statusConfirmText(newStatus) {
         if (newStatus === 'completed' || newStatus === 'cancelled') {
-            var stillBooked = currentRegistrations
-                ? currentRegistrations.filter(function (registration) {
-                    return BOOKING_ACTIVE_STATUSES.indexOf(registration.status) !== -1;
-                }).length
+            var stillBooked = currentRegistrations ? stillBookedCount()
                 : (await activeRegistrationsQuery(distributionId).get()).docs.length;
             if (stillBooked > 0) {
                 return (newStatus === 'completed' ? "{{ trans('lang.distribution_complete_booked_confirm') }}"
@@ -629,6 +645,7 @@
         renderEditForm(data, status);
         renderBookingVisibility(data, status);
         renderWaiting(data, status);
+        renderUnserved(status);
     }
 
     // What the Create page did (the waiting-list import), shown once
@@ -698,6 +715,47 @@
         $('#dist_import_btn').prop('disabled', false);
     }
 
+    // Closed before their turn: the customers still booked can go back on the waiting list
+    function renderUnserved(status) {
+        var count = stillBookedCount();
+        $('#dist_unserved_text').text("{{ trans('lang.waitlist_unserved') }}".replace(':count', count || 0));
+        $('#dist_unserved').toggleClass('d-none', !(count > 0 && !distributionCanCancel(status)));
+    }
+
+    async function runWaitlistReturn() {
+        if (statusChangeRunning || !confirm("{{ trans('lang.waitlist_return_confirm') }}")) {
+            return;
+        }
+        statusChangeRunning = true;
+        hideMessages();
+        $('#dist_return_btn, #dist_reopen_btn').prop('disabled', true);
+        jQuery("#overlay").show();
+        try {
+            var summary = await returnBookingsToWaitlist(distributionId);
+            var html = escapeHtml("{{ trans('lang.waitlist_returned') }}".replace(':count', summary.returned));
+            if (summary.left > 0) {
+                html += ' ' + escapeHtml("{{ trans('lang.waitlist_return_left') }}".replace(':count', summary.left));
+            }
+            if (summary.openDistributionId) {
+                html += ' <a href="' + "{{ route('distributions.view', ':id') }}".replace(':id', encodeURIComponent(summary.openDistributionId)) + '">' +
+                    escapeHtml("{{ trans('lang.waitlist_return_open') }}") + '</a>';
+            } else if (summary.returned > 0) {
+                html += ' ' + escapeHtml("{{ trans('lang.waitlist_return_next') }}");
+            }
+            $('.success_top').removeClass('d-none').html('<p class="mb-0">' + html + '</p>');
+            if (summary.errors.length) {
+                showError("{{ trans('lang.waitlist_return_notify_errors') }} " + summary.errors.join(', '));
+            }
+            window.scrollTo(0, 0);
+        } catch (error) {
+            console.error(error);
+            showError(error.message);
+        }
+        jQuery("#overlay").hide();
+        statusChangeRunning = false;
+        $('#dist_return_btn, #dist_reopen_btn').prop('disabled', false);
+    }
+
     // The customer app shows only stations with IsBooking on: warn while an open distribution's station has it off
     var ownerBookingPromise = null;
     function renderBookingVisibility(data, status) {
@@ -728,6 +786,9 @@
             // A booking that lapsed (not served in time)
             if (registration.status === 'no_show' && registration.expiredAt) {
                 label = "{{ trans('lang.booking_status_expired') }}".replace(':date', formatFirestoreDate(registration.expiredAt));
+            }
+            if (registration.status === 'cancelled' && registration.waitlistReturnedAt) {
+                label = "{{ trans('lang.booking_status_returned') }}";
             }
             html += '<tr>' +
                 '<td>#' + escapeHtml(registration.position || '') + '</td>' +
