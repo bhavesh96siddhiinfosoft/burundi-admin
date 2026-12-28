@@ -305,22 +305,12 @@
                 showError(error.message);
             });
 
-        $('#dist_next_btn').on('click', async function () {
-            var nextStatus = $(this).attr('data-status');
-            if (!nextStatus || statusChangeRunning) return;
-            try {
-                if (!confirm(await moveConfirmText(nextStatus))) return;
-            } catch (error) {
-                console.error(error);
-                showError(error.message);
-                return;
-            }
-            runStatusChange(nextStatus);
+        $('#dist_next_btn').on('click', function () {
+            return askStatusChange($(this).attr('data-status'));
         });
 
         $('#dist_cancel_btn').on('click', function () {
-            if (!confirm("{{ trans('lang.distribution_cancel_confirm') }}")) return;
-            runStatusChange('cancelled');
+            return askStatusChange('cancelled');
         });
 
         $('#dist_reopen_btn').on('click', runReopen);
@@ -473,20 +463,35 @@
         $('#edit_quota_per_visit_help').text(quotaEditable ? '' : "{{ trans('lang.distribution_quota_locked') }}");
     }
 
-    // The question before a status change; completing says how many booked customers have not been served, because
-    // their bookings end with the distribution and an admin's completion can't be reopened
-    async function moveConfirmText(nextStatus) {
-        if (nextStatus === 'completed') {
+    // The next status or Cancel, once the admin has confirmed it
+    async function askStatusChange(newStatus) {
+        if (!newStatus || statusChangeRunning) return;
+        try {
+            if (!confirm(await statusConfirmText(newStatus))) return;
+        } catch (error) {
+            console.error(error);
+            showError(error.message);
+            return;
+        }
+        runStatusChange(newStatus);
+    }
+
+    // The question before a status change; completing or cancelling says how many booked customers have not been served,
+    // because their bookings end with the distribution and neither can be undone
+    async function statusConfirmText(newStatus) {
+        if (newStatus === 'completed' || newStatus === 'cancelled') {
             var stillBooked = currentRegistrations
                 ? currentRegistrations.filter(function (registration) {
                     return BOOKING_ACTIVE_STATUSES.indexOf(registration.status) !== -1;
                 }).length
                 : (await activeRegistrationsQuery(distributionId).get()).docs.length;
             if (stillBooked > 0) {
-                return "{{ trans('lang.distribution_complete_booked_confirm') }}".replace(':count', stillBooked);
+                return (newStatus === 'completed' ? "{{ trans('lang.distribution_complete_booked_confirm') }}"
+                    : "{{ trans('lang.distribution_cancel_booked_confirm') }}").replace(':count', stillBooked);
             }
         }
-        return "{{ trans('lang.distribution_move_confirm') }}".replace(':status', distributionStatusLabel(nextStatus));
+        return newStatus === 'cancelled' ? "{{ trans('lang.distribution_cancel_confirm') }}"
+            : "{{ trans('lang.distribution_move_confirm') }}".replace(':status', distributionStatusLabel(newStatus));
     }
 
     async function runStatusChange(newStatus) {

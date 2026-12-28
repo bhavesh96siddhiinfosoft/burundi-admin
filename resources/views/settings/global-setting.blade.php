@@ -947,7 +947,14 @@
             // Returns an error message, or '' when the SMS settings are valid
             function validateSmsSetting() {
                 var setting = enteredSmsSetting();
-                return setting.enabled && setting.senderId === '' ? "{{ trans('lang.sms_sender_id_error') }}" : '';
+                if (setting.enabled && setting.senderId === '') {
+                    return "{{ trans('lang.sms_sender_id_error') }}";
+                }
+                // The networks' limit: 11 characters for a name; only a phone number may be longer
+                if (setting.senderId.length > 11 && !/^\+?\d{1,15}$/.test(setting.senderId)) {
+                    return "{{ trans('lang.sms_sender_id_length_error') }}";
+                }
+                return '';
             }
 
             function enteredAppVersion(key) {

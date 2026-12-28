@@ -9,6 +9,8 @@
 <script>
     // Entries per transaction: each one takes 3 writes and up to 6 reads (a transaction holds at most 500)
     var WAITLIST_RUN_SIZE = 50;
+    // Tries of one run when the server refuses its numbers, as many as the customer app
+    var WAITLIST_RUN_TRIES = 5;
 
     // Sent in English, as the other booking texts; the same texts as the customer app's own import
     var WAITLIST_REGISTERED_TEXT = {
@@ -288,6 +290,20 @@
         });
     }
 
+    // The Firestore rules refuse a queue number given to someone else meanwhile (permission-denied). Nothing of the run
+    // is saved then: it reads the numbers again and takes the next free ones
+    async function importWaitingRunRetrying(distributionId, ownerId, entryIds) {
+        for (var attempt = 1; ; attempt++) {
+            try {
+                return await importWaitingRun(distributionId, ownerId, entryIds);
+            } catch (error) {
+                if (error.code !== 'permission-denied' || attempt >= WAITLIST_RUN_TRIES) {
+                    throw error;
+                }
+            }
+        }
+    }
+
     // The notification and push of each registered customer, 10 customers at a time (each has its own position)
     async function notifyWaitlistRegistered(distributionId, registered, stationName, errors) {
         for (var i = 0; i < registered.length; i += 10) {
@@ -323,7 +339,7 @@
             if (!waiting.length) {
                 break;
             }
-            var run = await importWaitingRun(distributionId, snapshot.data().ownerId, waiting.map(function (entry) { return entry.id; }));
+            var run = await importWaitingRunRetrying(distributionId, snapshot.data().ownerId, waiting.map(function (entry) { return entry.id; }));
             waiting.forEach(function (entry) { seen[entry.id] = true; });
             summary.registered += run.registered.length;
             summary.cancelled += run.cancelled;
