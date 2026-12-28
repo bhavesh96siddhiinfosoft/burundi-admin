@@ -59,14 +59,6 @@
                             </div>
 
                             <div class="form-group row width-100">
-                                <label class="col-3 control-label">{{ trans('lang.distribution_total_spots') }}<span class="required-field"></span></label>
-                                <div class="col-7">
-                                    <input type="number" min="1" step="1" id="dist_total_spots" class="form-control">
-                                    <div class="form-text text-muted">{{ trans('lang.distribution_total_spots_help') }}</div>
-                                </div>
-                            </div>
-
-                            <div class="form-group row width-100">
                                 <label class="col-3 control-label">{{ trans('lang.distribution_quota_per_visit') }}<span class="required-field"></span></label>
                                 <div class="col-7">
                                     <input type="number" min="0" step="any" id="dist_quota_per_visit" class="form-control">
@@ -79,6 +71,23 @@
                                 <div class="col-7">
                                     <input type="number" min="0" step="any" id="dist_capacity_litres" class="form-control">
                                     <div class="form-text text-muted">{{ trans('lang.distribution_capacity_help') }}</div>
+                                </div>
+                            </div>
+
+                            <div class="form-group row width-100">
+                                <label class="col-3 control-label">{{ trans('lang.distribution_daily_capacity') }}</label>
+                                <div class="col-7">
+                                    <input type="number" min="0" step="any" id="dist_daily_capacity" class="form-control">
+                                    <div class="form-text text-muted">{{ trans('lang.distribution_daily_capacity_help') }}</div>
+                                </div>
+                            </div>
+
+                            <div class="form-group row width-100">
+                                <label class="col-3 control-label">{{ trans('lang.distribution_total_spots') }}<span class="required-field"></span></label>
+                                <div class="col-7">
+                                    <input type="number" min="1" step="1" id="dist_total_spots" class="form-control">
+                                    <div class="form-text text-info" id="dist_fuel_spots"></div>
+                                    <div class="form-text text-muted">{{ trans('lang.distribution_total_spots_help') }}</div>
                                 </div>
                             </div>
                         </fieldset>
@@ -97,6 +106,7 @@
 
 @section('scripts')
 @include('distributions.status_functions')
+@include('distributions.limit_functions')
 @include('distributions.waitlist_functions')
 @include('owners.location_functions')
 <script>
@@ -105,8 +115,6 @@
     var vehicleTypes = {};
     var fuelTypeNames = {};
     var saving = false;
-    // Scheduled to Distribution in progress; completed and cancelled ones are closed
-    var OPEN_DISTRIBUTION_STATUSES = ['scheduled', 'being_supplied', 'supplied', 'ready', 'in_progress'];
 
     // The status of each station's open distribution by fuel: one open distribution per station and fuel, so petrol
     // and diesel can be open at the same time
@@ -116,7 +124,7 @@
     async function stationOpenDistribution(ownerId, fuelTypeId) {
         var snapshot = await database.collection('distributions').where('ownerId', '==', ownerId).get();
         var open = snapshot.docs.map(function (doc) { return doc.data(); }).find(function (data) {
-            return data.fuelTypeId === fuelTypeId && OPEN_DISTRIBUTION_STATUSES.indexOf(data.status || 'scheduled') !== -1;
+            return data.fuelTypeId === fuelTypeId && DISTRIBUTION_OPEN_STATUSES.indexOf(data.status || 'scheduled') !== -1;
         });
         return open || null;
     }
@@ -129,6 +137,8 @@
         $('#dist_station').on('change', renderStationFuels);
         $('#dist_fuel').on('change', renderFuelStock);
         $('.create_distribution_btn').on('click', createDistribution);
+        followFuelSpots({ capacity: '#dist_capacity_litres', quota: '#dist_quota_per_visit', spots: '#dist_total_spots', help: '#dist_fuel_spots' },
+            function () { return 0; });
 
         jQuery("#overlay").show();
         try {
@@ -136,7 +146,7 @@
                 database.collection('users').where('role', '==', 'owner').get(),
                 database.collection('vehicle_type').where('enable', '==', true).get(),
                 database.collection('fuel_type').get(),
-                database.collection('distributions').where('status', 'in', OPEN_DISTRIBUTION_STATUSES).get()
+                database.collection('distributions').where('status', 'in', DISTRIBUTION_OPEN_STATUSES).get()
             ]);
 
             results[3].forEach(function (doc) {
@@ -264,6 +274,8 @@
         var totalSpots = readNumber('#dist_total_spots');
         var quotaPerVisit = readNumber('#dist_quota_per_visit');
         var capacityLitres = readNumber('#dist_capacity_litres');
+        // Empty = no daily limit
+        var dailyCapacityLitres = $('#dist_daily_capacity').val().trim() === '' ? 0 : readNumber('#dist_daily_capacity');
 
         if (!owner) {
             return showError("{{ trans('lang.distribution_station_required') }}");
@@ -274,14 +286,22 @@
         if (!owner.cityId) {
             return showError("{{ trans('lang.distribution_station_city_error') }}");
         }
-        if (!Number.isInteger(totalSpots) || totalSpots < 1) {
-            return showError("{{ trans('lang.distribution_total_spots_error') }}");
-        }
         if (!(quotaPerVisit > 0)) {
             return showError("{{ trans('lang.distribution_quota_per_visit_error') }}");
         }
         if (!(capacityLitres > 0)) {
             return showError("{{ trans('lang.distribution_capacity_error') }}");
+        }
+        var dailyError = dailyCapacityError(dailyCapacityLitres, capacityLitres, quotaPerVisit);
+        if (dailyError) {
+            return showError(dailyError);
+        }
+        if (!Number.isInteger(totalSpots) || totalSpots < 1) {
+            return showError("{{ trans('lang.distribution_total_spots_error') }}");
+        }
+        var fuelSpots = fuelVisits(capacityLitres, quotaPerVisit);
+        if (totalSpots > fuelSpots) {
+            return showError(fuelSpotsText(fuelSpots, quotaPerVisit));
         }
 
         saving = true;
@@ -339,12 +359,16 @@
                 vehicleTypeName: vehicleTypeId ? (vehicleTypes[vehicleTypeId] || null) : null,
                 totalSpots: totalSpots,
                 capacityLitres: capacityLitres,
+                dailyCapacityLitres: dailyCapacityLitres,
                 quotaPerVisit: quotaPerVisit,
                 status: 'scheduled',
                 positionCounter: 0,
                 registeredCount: 0,
                 servedCount: 0,
                 cancelledCount: 0,
+                expiredCount: 0,
+                registeredByDay: {},
+                servedLitres: 0,
                 servedPositions: [],
                 cancelledPositions: [],
                 queue: {},

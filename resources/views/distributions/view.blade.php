@@ -53,12 +53,24 @@
                                 <span id="dist_spots" class="text-muted text-right"></span>
                             </li>
                             <li class="list-group-item d-flex justify-content-between">
+                                <span class="font-weight-bold">{{ trans('lang.distribution_booked_today') }}</span>
+                                <span id="dist_booked_today" class="text-muted text-right"></span>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between">
                                 <span class="font-weight-bold">{{ trans('lang.distribution_served') }}</span>
                                 <span id="dist_served" class="text-muted text-right"></span>
                             </li>
                             <li class="list-group-item d-flex justify-content-between">
+                                <span class="font-weight-bold">{{ trans('lang.distribution_litres_served') }}</span>
+                                <span id="dist_litres_served" class="text-muted text-right"></span>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between">
                                 <span class="font-weight-bold">{{ trans('lang.distribution_cancelled_count') }}</span>
                                 <span id="dist_cancelled" class="text-muted text-right"></span>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between">
+                                <span class="font-weight-bold">{{ trans('lang.distribution_expired_count') }}</span>
+                                <span id="dist_expired" class="text-muted text-right"></span>
                             </li>
                             <li class="list-group-item d-flex justify-content-between">
                                 <span class="font-weight-bold">{{ trans('lang.distribution_quota_per_visit') }}</span>
@@ -67,6 +79,10 @@
                             <li class="list-group-item d-flex justify-content-between">
                                 <span class="font-weight-bold">{{ trans('lang.distribution_capacity') }}</span>
                                 <span id="dist_capacity" class="text-muted text-right"></span>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between">
+                                <span class="font-weight-bold">{{ trans('lang.distribution_daily_capacity') }}</span>
+                                <span id="dist_daily_capacity" class="text-muted text-right"></span>
                             </li>
                             <li class="list-group-item d-flex justify-content-between">
                                 <span class="font-weight-bold">{{ trans('lang.distribution_rate_per_hour') }}</span>
@@ -105,10 +121,17 @@
                                 <span class="font-weight-bold">{{ trans('lang.distribution_completed_at') }}</span>
                                 <span id="dist_completed_at" class="text-muted text-right"></span>
                             </li>
+                            <li class="list-group-item d-flex justify-content-between">
+                                <span class="font-weight-bold">{{ trans('lang.distribution_completed_by') }}</span>
+                                <span id="dist_completed_by" class="text-muted text-right"></span>
+                            </li>
                         </ul>
 
                         <div id="dist_hidden_isbooking" class="alert alert-warning d-none">
                             <i class="fa fa-eye-slash"></i> {{ trans('lang.distribution_hidden_isbooking_off_detail') }}
+                        </div>
+                        <div id="dist_ran_out" class="alert alert-warning d-none">
+                            <i class="fa fa-exclamation-triangle"></i> <span id="dist_ran_out_text"></span>
                         </div>
                         <div id="dist_stock_empty" class="alert alert-info d-none">
                             {{ trans('lang.distribution_stock_empty_note') }}
@@ -119,6 +142,9 @@
 
                         <div class="text-center">
                             <button type="button" class="btn btn-primary d-none" id="dist_next_btn"></button>
+                            <button type="button" class="btn btn-success d-none" id="dist_reopen_btn">
+                                <i class="fa fa-undo"></i> {{ trans('lang.distribution_reopen') }}
+                            </button>
                             <button type="button" class="btn btn-danger d-none" id="dist_cancel_btn">
                                 <i class="fa fa-ban"></i> {{ trans('lang.distribution_cancel_btn') }}
                             </button>
@@ -142,11 +168,17 @@
                         <div class="form-group">
                             <label class="font-weight-bold" for="edit_total_spots">{{ trans('lang.distribution_total_spots') }}</label>
                             <input type="number" min="1" step="1" id="edit_total_spots" class="form-control">
+                            <div class="form-text text-info" id="edit_fuel_spots"></div>
                             <div class="form-text text-muted" id="edit_total_spots_help"></div>
                         </div>
                         <div class="form-group">
                             <label class="font-weight-bold" for="edit_capacity_litres">{{ trans('lang.distribution_capacity') }}</label>
                             <input type="number" min="0" step="any" id="edit_capacity_litres" class="form-control">
+                        </div>
+                        <div class="form-group">
+                            <label class="font-weight-bold" for="edit_daily_capacity">{{ trans('lang.distribution_daily_capacity') }}</label>
+                            <input type="number" min="0" step="any" id="edit_daily_capacity" class="form-control">
+                            <div class="form-text text-muted">{{ trans('lang.distribution_daily_capacity_help') }}</div>
                         </div>
                         <div class="form-group">
                             <label class="font-weight-bold" for="edit_quota_per_visit">{{ trans('lang.distribution_quota_per_visit') }}</label>
@@ -206,7 +238,9 @@
 
 @section('scripts')
 @include('distributions.status_functions')
+@include('distributions.limit_functions')
 @include('distributions.waitlist_functions')
+@include('distributions.reopen_functions')
 <script>
     var database = firebase.firestore();
     var distributionId = "{{ $id }}";
@@ -215,6 +249,9 @@
     var currentRegistrations = null;
     var statusChangeRunning = false;
     var editFormFilled = false;
+    var refreshEditSpots = null;
+    // The panel's admins by id, for "Completed by"
+    var ADMIN_NAMES = @json($adminNames);
     // Litres per visit can change only before the distribution is in progress (B2)
     var QUOTA_EDITABLE_STATUSES = ['scheduled', 'being_supplied', 'supplied', 'ready'];
 
@@ -261,6 +298,9 @@
                 var registrations = snapshot.docs.map(function (doc) { return doc.data(); });
                 currentRegistrations = registrations;
                 renderRegistrations(registrations);
+                if (currentDistribution) {
+                    renderCounters(currentDistribution);
+                }
             }, function (error) {
                 showError(error.message);
             });
@@ -278,7 +318,10 @@
             runStatusChange('cancelled');
         });
 
+        $('#dist_reopen_btn').on('click', runReopen);
         $('#dist_edit_save').on('click', saveDistributionEdit);
+        refreshEditSpots = followFuelSpots({ capacity: '#edit_capacity_litres', quota: '#edit_quota_per_visit', spots: '#edit_total_spots', help: '#edit_fuel_spots' },
+            function () { return currentDistribution ? parseInt(currentDistribution.registeredCount, 10) || 0 : 0; });
         $('#dist_import_btn').on('click', runWaitingImport);
         showCreatedMessage();
 
@@ -300,9 +343,24 @@
         });
     });
 
+    // What is already booked and no longer fits in the litres the admin lowers, or ''
+    function belowBookedText(data, capacityLitres, dailyCapacityLitres, quotaPerVisit) {
+        var texts = [];
+        var check = function (litres, before, count, text) {
+            // Lowered only: 0 daily litres before means no daily limit
+            if (litres > 0 && (!before || litres < before) && count * quotaPerVisit > litres) {
+                texts.push(text.replace(':litres', litres).replace(':count', count).replace(':quota', quotaPerVisit)
+                    .replace(':booked', Math.round(count * quotaPerVisit * 100) / 100));
+            }
+        };
+        check(capacityLitres, positiveNumber(data.capacityLitres), parseInt(data.registeredCount, 10) || 0, "{{ trans('lang.distribution_capacity_below_booked') }}");
+        check(dailyCapacityLitres, positiveNumber(data.dailyCapacityLitres), distributionBookedToday(data), "{{ trans('lang.distribution_daily_below_booked') }}");
+        return texts.length ? texts.join(' ') + ' ' + "{{ trans('lang.distribution_below_booked_confirm') }}" : '';
+    }
+
     /**
-     * Edit while open, with the owner app's rules (B2): spots never below the registered customers,
-     * capacity at any time, litres per visit only before in progress. Checked again inside the transaction.
+     * Edit while open, with the owner app's rules (B2): spots never below the registered customers nor above what the
+     * fuel serves, capacity and daily allocation at any time, litres per visit only before in progress. Checked again inside the transaction.
      * The counters and the queue belong to the apps and are not written.
      */
     async function saveDistributionEdit() {
@@ -314,6 +372,8 @@
         var totalSpots = readNumber('#edit_total_spots');
         var capacityLitres = readNumber('#edit_capacity_litres');
         var quotaPerVisit = readNumber('#edit_quota_per_visit');
+        // Empty = no daily limit
+        var dailyCapacityLitres = $('#edit_daily_capacity').val().trim() === '' ? 0 : readNumber('#edit_daily_capacity');
         var showEditError = function (message) {
             $('.dist_edit_error').removeClass('d-none').text(message);
         };
@@ -322,6 +382,14 @@
         }
         if (!(capacityLitres > 0)) {
             return showEditError("{{ trans('lang.distribution_capacity_error') }}");
+        }
+        var dailyError = dailyCapacityError(dailyCapacityLitres, capacityLitres, quotaPerVisit);
+        if (dailyError) {
+            return showEditError(dailyError);
+        }
+        var question = belowBookedText(currentDistribution || {}, capacityLitres, dailyCapacityLitres, quotaPerVisit);
+        if (question && !confirm(question)) {
+            return;
         }
 
         jQuery("#overlay").show();
@@ -340,9 +408,16 @@
                 if (totalSpots < registered) {
                     throw new Error("{{ trans('lang.distribution_spots_below_registered') }}".replace(':count', registered));
                 }
+                // More customers than the fuel serves: only those already registered are kept
+                var fuelSpots = fuelVisits(capacityLitres, quotaPerVisit);
+                if (fuelSpots !== null && totalSpots > Math.max(fuelSpots, registered)) {
+                    throw new Error(fuelSpotsText(fuelSpots, quotaPerVisit) + (registered > fuelSpots
+                        ? ' ' + "{{ trans('lang.distribution_fuel_spots_registered') }}".replace(':count', registered) : ''));
+                }
                 var update = {
                     totalSpots: totalSpots,
                     capacityLitres: capacityLitres,
+                    dailyCapacityLitres: dailyCapacityLitres,
                     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
                 };
                 if (quotaPerVisit !== Number(data.quotaPerVisit || 0)) {
@@ -381,6 +456,8 @@
             $('#edit_total_spots').val(data.totalSpots || 0);
             $('#edit_capacity_litres').val(data.capacityLitres || 0);
             $('#edit_quota_per_visit').val(data.quotaPerVisit || 0);
+            $('#edit_daily_capacity').val(positiveNumber(data.dailyCapacityLitres) || '');
+            refreshEditSpots();
             editFormFilled = true;
         }
         var registered = parseInt(data.registeredCount, 10) || 0;
@@ -420,6 +497,64 @@
         }
     }
 
+    // Completed by the employee app while fuel was left: back to In progress
+    async function runReopen() {
+        if (statusChangeRunning || !confirm("{{ trans('lang.distribution_reopen_confirm') }}")) {
+            return;
+        }
+        statusChangeRunning = true;
+        hideMessages();
+        $('#dist_reopen_btn').prop('disabled', true);
+        jQuery("#overlay").show();
+        try {
+            var summary = await reopenDistribution(distributionId);
+            $('.success_top').removeClass('d-none').html('<p class="mb-0">' +
+                escapeHtml("{{ trans('lang.distribution_reopened') }}".replace(':count', summary.kept)) + '</p>');
+            if (summary.errors.length) {
+                showError("{{ trans('lang.distribution_notify_errors') }} " + summary.errors.join(', '));
+            }
+            window.scrollTo(0, 0);
+        } catch (error) {
+            console.error(error);
+            showError(error.message);
+        }
+        jQuery("#overlay").hide();
+        statusChangeRunning = false;
+        $('#dist_reopen_btn').prop('disabled', false);
+        if (currentDistribution) {
+            renderDistribution(currentDistribution);
+        }
+    }
+
+    // Booked today and litres served, as the apps count them; for bookings and serves of older app versions, which
+    // don't count them, from the registrations below
+    function renderCounters(data) {
+        var registrations = currentRegistrations || [];
+        var today = burundiDay();
+        var bookedToday = distributionBookedToday(data) || registrations.filter(function (registration) {
+            return ['cancelled', 'no_show'].indexOf(registration.status) === -1 && registration.registeredAt &&
+                registration.registeredAt.toDate && burundiDay(registration.registeredAt.toDate()) === today;
+        }).length;
+        var dailyLimit = distributionDailyLimit(data);
+        $('#dist_booked_today').text(dailyLimit === null ? bookedToday : bookedToday + ' / ' + dailyLimit);
+
+        var litresServed = positiveNumber(data.servedLitres) || registrations.reduce(function (sum, registration) {
+            return sum + (registration.status === 'served' ? positiveNumber(registration.litresServed) : 0);
+        }, 0);
+        $('#dist_litres_served').text(Math.round(litresServed * 100) / 100 + ' {{ trans("lang.liter") }}');
+    }
+
+    // The admin who closed it, or the employee app when it found the station's stock empty
+    function completedByText(data, status) {
+        if (distributionCanCancel(status)) {
+            return '-';
+        }
+        if (data.completedReason === 'stock_empty') {
+            return "{{ trans('lang.distribution_completed_by_app') }}";
+        }
+        return data.statusUpdatedBy ? (ADMIN_NAMES[data.statusUpdatedBy] || '#' + data.statusUpdatedBy) : '-';
+    }
+
     function renderDistribution(data) {
         var status = data.status || 'scheduled';
 
@@ -428,11 +563,15 @@
         $('#dist_city').text(data.cityName || '');
         $('#dist_fuel').text(data.fuelTypeName || '');
         $('#dist_vehicle_type').text(data.vehicleTypeName || "{{ trans('lang.distribution_all_vehicles') }}");
-        $('#dist_spots').text((data.registeredCount || 0) + ' / ' + (data.totalSpots || 0));
+        $('#dist_spots').text((data.registeredCount || 0) + ' / ' + distributionRegistrationLimit(data));
         $('#dist_served').text(data.servedCount || 0);
         $('#dist_cancelled').text(data.cancelledCount || 0);
+        $('#dist_expired').text(data.expiredCount || 0);
+        renderCounters(data);
         $('#dist_quota_per_visit').text((data.quotaPerVisit || 0) + ' {{ trans("lang.liter") }}');
         $('#dist_capacity').text((data.capacityLitres || 0) + ' {{ trans("lang.liter") }}');
+        $('#dist_daily_capacity').text(positiveNumber(data.dailyCapacityLitres)
+            ? data.dailyCapacityLitres + ' {{ trans("lang.liter") }}' : "{{ trans('lang.distribution_daily_none') }}");
         $('#dist_rate').text(data.avgRatePerHour ? Math.round(data.avgRatePerHour * 10) / 10 : '-');
         $('#dist_published_at').text(formatFirestoreDate(data.publishedAt));
 
@@ -440,6 +579,7 @@
         $('#dist_status_updated_at').text(formatFirestoreDate(data.statusUpdatedAt) || '-');
         $('#dist_started_at').text(formatFirestoreDate(data.distributionStartedAt) || '-');
         $('#dist_completed_at').text(formatFirestoreDate(data.completedAt) || '-');
+        $('#dist_completed_by').text(completedByText(data, status));
 
         // Status buttons: only the next status, and cancel until the distribution is final
         var nextStatus = distributionNextStatus(status);
@@ -450,10 +590,14 @@
             $('#dist_next_btn').addClass('d-none').attr('data-status', '');
         }
         $('#dist_cancel_btn').toggleClass('d-none', !distributionCanCancel(status));
-        $('#dist_final_note').toggleClass('d-none', distributionCanCancel(status));
+        $('#dist_final_note').toggleClass('d-none', distributionCanCancel(status) || distributionCanReopen(data));
         $('#dist_delete_btn').toggleClass('d-none', distributionCanCancel(status));
-        // B2: the employee app completed it when the station's stock ran out
-        $('#dist_stock_empty').toggleClass('d-none', !(status === 'completed' && data.completedReason === 'stock_empty'));
+        // B2: the employee app completed it when it found the station's stock empty; Reopen when fuel was left
+        $('#dist_stock_empty, #dist_reopen_btn').toggleClass('d-none', !distributionCanReopen(data));
+        // The stock ran out and nothing was completed: the admin decides
+        var ranOut = status === 'in_progress' && !!data.stockEmptyAt;
+        $('#dist_ran_out_text').text(ranOut ? "{{ trans('lang.distribution_ran_out') }}".replace(':date', formatFirestoreDate(data.stockEmptyAt)) : '');
+        $('#dist_ran_out').toggleClass('d-none', !ranOut);
         $('#dist_next_btn').prop('disabled', statusChangeRunning);
 
         renderEditForm(data, status);
@@ -494,9 +638,11 @@
                 console.error(error);
             });
         }
-        var spotsLeft = (parseInt(data.totalSpots, 10) || 0) - (parseInt(data.registeredCount, 10) || 0);
-        $('#dist_waiting_text').text("{{ trans('lang.waitlist_waiting_here') }}".replace(':count', waitingCount));
-        $('#dist_waiting').toggleClass('d-none', !(waitingCount > 0 && spotsLeft > 0 && distributionCanCancel(status)));
+        var dayFull = distributionDailySpotsLeft(data) === 0;
+        $('#dist_waiting_text').text("{{ trans('lang.waitlist_waiting_here') }}".replace(':count', waitingCount) +
+            (dayFull ? ' ' + "{{ trans('lang.waitlist_day_full') }}" : ''));
+        $('#dist_import_btn').toggleClass('d-none', dayFull);
+        $('#dist_waiting').toggleClass('d-none', !(waitingCount > 0 && distributionSpotsLeft(data) > 0 && distributionCanCancel(status)));
     }
 
     // The import again (after a failed one, or for a distribution made before the panel could import)
@@ -553,6 +699,10 @@
         registrations.forEach(function (registration) {
             var badge = REGISTRATION_STATUS_BADGES[registration.status] || 'secondary';
             var label = REGISTRATION_STATUS_LABELS[registration.status] || registration.status || '';
+            // A booking that lapsed (not served in time)
+            if (registration.status === 'no_show' && registration.expiredAt) {
+                label = "{{ trans('lang.booking_status_expired') }}".replace(':date', formatFirestoreDate(registration.expiredAt));
+            }
             html += '<tr>' +
                 '<td>#' + escapeHtml(registration.position || '') + '</td>' +
                 '<td>' + escapeHtml(registration.customerName || '') + '</td>' +

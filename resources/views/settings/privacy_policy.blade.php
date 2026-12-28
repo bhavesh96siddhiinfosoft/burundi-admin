@@ -81,7 +81,8 @@
                     ['forecolor', ['forecolor']],
                     ['backcolor', ['backcolor']],
                     ['para', ['ul', 'ol', 'paragraph']],
-                    ['height', ['height']]
+                    ['height', ['height']],
+                    ['view', ['codeview']]
                 ]
             });
 
@@ -93,6 +94,10 @@
                     return false;
                 }
 
+                // If the user is in HTML code view, switch back so the pasted HTML is applied before saving
+                if ($('#privacy_policy').summernote('codeview.isActivated')) {
+                    $('#privacy_policy').summernote('codeview.deactivate');
+                }
                 var privacy_policy =  $('#privacy_policy').summernote('code');
 
                 if(privacy_policy == ''){

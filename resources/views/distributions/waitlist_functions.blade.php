@@ -1,9 +1,10 @@
 {{--
     Waiting lists (F7): customers waiting at a station for one fuel (booking_waiting, counters in station_waitlists)
-    are registered into the station's new distribution of that fuel, in waiting order, within its spots.
+    are registered into the station's new distribution of that fuel, in waiting order, within its spots and its daily
+    limit, with numbers from the station's one sequence (station_queues).
     The customer app runs the same import as a fallback, so everything is checked again inside the transaction and
     an entry already moved is skipped: running it twice is harmless.
-    Needs distributions.status_functions.
+    Needs distributions.status_functions and distributions.limit_functions.
 --}}
 <script>
     // Entries per transaction: each one takes 3 writes and up to 6 reads (a transaction holds at most 500)
@@ -38,6 +39,54 @@
         }));
     }
 
+    // The highest queue number a distribution holds or has handed out
+    function highestPosition(data) {
+        return Object.keys(data.queue || {}).concat(data.servedPositions || [], data.cancelledPositions || [])
+            .reduce(function (highest, position) {
+                return Math.max(highest, parseInt(position, 10) || 0);
+            }, parseInt(data.positionCounter, 10) || 0);
+    }
+
+    /**
+     * One queue number per vehicle at each station: all the open distributions of a station take their numbers from
+     * one sequence, station_queues/{ownerId}. The customer app follows the same steps in its registration transaction.
+     * openIds: the station's open distributions, read before the transaction. Reads only; the caller writes the counter.
+     * Returns { ref, next: the next free number, distributionIds: the open distributions holding numbers }.
+     */
+    async function stationSequence(transaction, distributionId, distribution, openIds) {
+        var ref = database.collection('station_queues').doc(distribution.ownerId);
+        var snapshot = await transaction.get(ref);
+        var counter = snapshot.exists ? snapshot.data() : {};
+        var counterIds = counter.distributionIds || [];
+        var otherIds = counterIds.concat(openIds).filter(function (id, index, ids) {
+            return id && id !== distributionId && ids.indexOf(id) === index;
+        });
+        var others = await Promise.all(otherIds.map(function (id) {
+            return transaction.get(database.collection('distributions').doc(id));
+        }));
+
+        var holding = [{ id: distributionId, highest: highestPosition(distribution) }];
+        others.forEach(function (other) {
+            if (other.exists && distributionCanCancel(other.data().status)) {
+                holding.push({ id: other.id, highest: highestPosition(other.data()) });
+            }
+        });
+        var inUse = Math.max.apply(null, holding.map(function (item) { return item.highest; }));
+        var next = 1;
+        if (inUse > 0) {
+            // The counter counts only while one of its distributions is still open: otherwise its sequence is finished
+            var sameSequence = holding.some(function (item) { return counterIds.indexOf(item.id) !== -1; });
+            next = (sameSequence ? Math.max(parseInt(counter.lastPosition, 10) || 0, inUse) : inUse) + 1;
+        }
+        return {
+            ref: ref,
+            next: next,
+            distributionIds: holding.filter(function (item) {
+                return item.id === distributionId || item.highest > 0;
+            }).map(function (item) { return item.id; })
+        };
+    }
+
     function waitlistActiveRegistration(snapshot) {
         return !!snapshot && snapshot.exists && BOOKING_ACTIVE_STATUSES.indexOf(snapshot.data().status) !== -1;
     }
@@ -47,10 +96,12 @@
      *   registered: [{ customerId, fcmToken, position }], moved: entries taken off the waiting list,
      *   cancelled: entries closed because the customer's fuel is no longer this one,
      *   left: ids that keep their waiting place (another vehicle category, booked elsewhere),
-     *   stopped: 'closed' | 'isbooking' | 'full' | null.
+     *   stopped: 'closed' | 'isbooking' | 'full' | 'daily' | null.
      */
-    async function importWaitingRun(distributionId, entryIds) {
+    async function importWaitingRun(distributionId, ownerId, entryIds) {
         var distributionRef = database.collection('distributions').doc(distributionId);
+        var openIds = (await database.collection('distributions').where('ownerId', '==', ownerId)
+            .where('status', 'in', DISTRIBUTION_OPEN_STATUSES).get()).docs.map(function (doc) { return doc.id; });
         return database.runTransaction(async function (transaction) {
             var result = { registered: [], moved: 0, cancelled: 0, left: [], stopped: null, stationName: '' };
             var distributionSnapshot = await transaction.get(distributionRef);
@@ -72,6 +123,8 @@
 
             var listRef = database.collection('station_waitlists').doc(waitlistId(distribution.ownerId, distribution.fuelTypeId));
             var listSnapshot = await transaction.get(listRef);
+
+            var sequence = await stationSequence(transaction, distributionId, distribution, openIds);
 
             // Every read before the first write
             var loaded = await Promise.all(entryIds.map(async function (entryId) {
@@ -110,16 +163,20 @@
             var entries = waitlistSort(loaded.filter(function (entry) { return entry; }));
 
             var now = firebase.firestore.FieldValue.serverTimestamp();
-            var positionCounter = parseInt(distribution.positionCounter, 10) || 0;
-            var registeredCount = parseInt(distribution.registeredCount, 10) || 0;
-            var totalSpots = parseInt(distribution.totalSpots, 10) || 0;
+            var nextPosition = sequence.next;
+            var spotsLeft = distributionSpotsLeft(distribution);
+            var dailySpotsLeft = distributionDailySpotsLeft(distribution);
             var queue = Object.assign({}, distribution.queue || {});
 
             for (var i = 0; i < entries.length; i++) {
                 var entry = entries[i];
                 var customerId = entry.data.customerId;
-                if (registeredCount >= totalSpots) {
+                if (result.registered.length >= spotsLeft) {
                     result.stopped = 'full';
+                    break;
+                }
+                if (dailySpotsLeft !== null && result.registered.length >= dailySpotsLeft) {
+                    result.stopped = 'daily';
                     break;
                 }
                 if (distribution.vehicleTypeId && entry.data.vehicleTypeId !== distribution.vehicleTypeId) {
@@ -158,9 +215,8 @@
                     continue;
                 }
 
-                positionCounter++;
-                registeredCount++;
-                queue[String(positionCounter)] = customerId;
+                var position = nextPosition++;
+                queue[String(position)] = customerId;
                 // B1.2, as the customer app writes it (the vehicle category is the distribution's)
                 transaction.set(entry.registrationRef, {
                     id: entry.registrationRef.id,
@@ -176,7 +232,7 @@
                     stationName: distribution.stationName || '',
                     stationAddress: distribution.stationAddress || '',
                     stationImage: distribution.stationImage || null,
-                    position: positionCounter,
+                    position: position,
                     status: 'registered',
                     registeredAt: now,
                     cancelledAt: null,
@@ -198,17 +254,28 @@
                     updatedAt: now
                 }, { merge: true });
                 result.moved++;
-                result.registered.push({ customerId: customerId, fcmToken: entry.data.fcmToken || '', position: positionCounter });
+                result.registered.push({ customerId: customerId, fcmToken: entry.data.fcmToken || '', position: position });
             }
 
             if (result.moved > 0) {
-                transaction.update(distributionRef, {
-                    positionCounter: positionCounter,
-                    registeredCount: registeredCount,
-                    queue: queue,
-                    waitlistImportedAt: now,
-                    updatedAt: now
-                });
+                var update = { waitlistImportedAt: now, updatedAt: now };
+                if (result.registered.length > 0) {
+                    var day = burundiDay();
+                    var registeredByDay = Object.assign({}, distribution.registeredByDay || {});
+                    registeredByDay[day] = distributionBookedToday(distribution) + result.registered.length;
+                    // positionCounter: the last number this distribution handed out, not the number of bookings
+                    update.positionCounter = nextPosition - 1;
+                    update.registeredCount = (parseInt(distribution.registeredCount, 10) || 0) + result.registered.length;
+                    update.registeredByDay = registeredByDay;
+                    update.queue = queue;
+                    transaction.set(sequence.ref, {
+                        ownerId: distribution.ownerId,
+                        lastPosition: nextPosition - 1,
+                        distributionIds: sequence.distributionIds,
+                        updatedAt: now
+                    });
+                }
+                transaction.update(distributionRef, update);
             }
             // Every entry taken off the list, moved or cancelled
             if (result.moved + result.cancelled > 0 && listSnapshot.exists) {
@@ -239,7 +306,7 @@
 
     /**
      * Imports the waiting list of the distribution's station and fuel, run after run while waiting customers and spots
-     * remain. Notifications run after each transaction: a failed push never undoes a registration.
+     * (today's too, with a daily limit) remain. Notifications run after each transaction: a failed push never undoes a registration.
      * Returns { registered, cancelled, waiting (still on the list), stopped, errors }.
      */
     async function importWaitingList(distributionId) {
@@ -256,7 +323,7 @@
             if (!waiting.length) {
                 break;
             }
-            var run = await importWaitingRun(distributionId, waiting.map(function (entry) { return entry.id; }));
+            var run = await importWaitingRun(distributionId, snapshot.data().ownerId, waiting.map(function (entry) { return entry.id; }));
             waiting.forEach(function (entry) { seen[entry.id] = true; });
             summary.registered += run.registered.length;
             summary.cancelled += run.cancelled;
@@ -287,7 +354,8 @@
         if (summary.waiting > 0) {
             parts.push("{{ trans('lang.waitlist_still_waiting') }}".replace(':count', summary.waiting) + ' ' +
                 (summary.stopped === 'isbooking' ? "{{ trans('lang.waitlist_reason_isbooking') }}"
-                    : summary.stopped === 'full' ? "{{ trans('lang.waitlist_reason_full') }}" : "{{ trans('lang.waitlist_reason_other') }}"));
+                    : summary.stopped === 'full' ? "{{ trans('lang.waitlist_reason_full') }}"
+                        : summary.stopped === 'daily' ? "{{ trans('lang.waitlist_reason_daily') }}" : "{{ trans('lang.waitlist_reason_other') }}"));
         }
         return parts.join(' ');
     }

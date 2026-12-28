@@ -96,6 +96,10 @@
         });
         $(".create_user_btn").click(function () {
 
+            // If the user is in HTML code view, switch back so the pasted HTML is applied before saving
+            if ($('#terms_and_conditions').summernote('codeview.isActivated')) {
+                $('#terms_and_conditions').summernote('codeview.deactivate');
+            }
             var terms_and_conditions = $('#terms_and_conditions').summernote('code');
             if (terms_and_conditions == '') {
                 $(".error_top").show();

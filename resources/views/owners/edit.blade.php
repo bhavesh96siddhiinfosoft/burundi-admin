@@ -756,6 +756,13 @@
                     totalFuelQuota: entry.total
                 });
             });
+            // The same fuel twice: the apps read only its first entry, so the stock of the second one is lost
+            var duplicate = fuel.find(function(item, index) {
+                return item.fuelTypeId && fuel.findIndex(function(other) { return other.fuelTypeId === item.fuelTypeId; }) !== index;
+            });
+            if (duplicate) {
+                throw new Error("{{ trans('lang.owner_fuel_duplicate_error') }}".replace(':fuel', duplicate.name || ''));
+            }
             return { fuel: fuel, allocations: allocations };
         }
 

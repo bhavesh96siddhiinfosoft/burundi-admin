@@ -1,6 +1,8 @@
 <?php
 namespace App\Http\Controllers;
 
+use App\Models\User;
+
 class DistributionController extends Controller
 {
     public function __construct()
@@ -25,6 +27,7 @@ class DistributionController extends Controller
 
     public function view($id)
     {
-        return view('distributions.view')->with('id', $id);
+        // The admin who completed a distribution is stored as an id of the panel's users table
+        return view('distributions.view')->with('id', $id)->with('adminNames', User::pluck('name', 'id'));
     }
 }

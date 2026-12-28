@@ -93,6 +93,9 @@
                         <tbody id="distribution_list"></tbody>
                     </table>
                 </div>
+                <div class="text-center d-none" id="distribution_more">
+                    <button type="button" class="btn btn-default" id="distribution_more_btn">{{ trans('lang.distribution_show_more') }}</button>
+                </div>
             </div>
         </div>
     </div>
@@ -101,6 +104,7 @@
 
 @section('scripts')
 @include('distributions.status_functions')
+@include('distributions.limit_functions')
 <script>
     var database = firebase.firestore();
     var distributionsRef = database.collection('distributions');
@@ -114,7 +118,12 @@
             startDistribution($(this).attr('data-id'));
         });
 
-        $('#dist_filter_station, #dist_filter_city, #dist_filter_status, #dist_filter_fuel').on('change', loadDistributions);
+        $('#dist_filter_station, #dist_filter_city, #dist_filter_status, #dist_filter_fuel').on('change', function () {
+            loadDistributions();
+        });
+        $('#distribution_more_btn').on('click', function () {
+            loadDistributions(true);
+        });
         $(document).on('click', '.distribution-delete', function () {
             deleteDistributionRow($(this).attr('data-id'));
         });
@@ -188,7 +197,12 @@
         return '<span class="badge badge-warning distribution-hidden"><i class="fa fa-eye-slash"></i> {{ trans("lang.distribution_hidden_isbooking_off") }}</span>';
     }
 
-    async function loadDistributions() {
+    // Without a filter the newest ones, a page at a time (Show more); with filters every match. Each distribution
+    // holds its whole queue, so the list never reads all of them at once.
+    var DISTRIBUTION_PAGE_SIZE = 50;
+    var lastListed = null;
+
+    async function loadDistributions(more) {
         var loadSequence = ++distributionLoadSequence;
         jQuery("#overlay").show();
         $('.error_top').addClass('d-none');
@@ -199,12 +213,20 @@
         var fuelTypeId = $('#dist_filter_fuel').val();
 
         try {
-            // One equality filter only (no composite index needed); the others are applied here
+            // Equality filters only: no composite index needed
             var query = distributionsRef;
-            if (stationId) {
-                query = query.where('ownerId', '==', stationId);
-            } else if (cityId) {
-                query = query.where('cityId', '==', cityId);
+            [['ownerId', stationId], ['cityId', cityId], ['status', status], ['fuelTypeId', fuelTypeId]].forEach(function (filter) {
+                if (filter[1]) {
+                    query = query.where(filter[0], '==', filter[1]);
+                }
+            });
+            var paged = query === distributionsRef;
+            if (paged) {
+                query = query.orderBy('publishedAt', 'desc');
+                if (more && lastListed) {
+                    query = query.startAfter(lastListed);
+                }
+                query = query.limit(DISTRIBUTION_PAGE_SIZE);
             }
             var loaded = await Promise.all([query.get(), loadBookingStations()]);
             var snapshot = loaded[0];
@@ -214,11 +236,6 @@
                 var data = doc.data();
                 data.id = data.id || doc.id;
                 return data;
-            }).filter(function (data) {
-                if (cityId && data.cityId !== cityId) return false;
-                if (status && (data.status || 'scheduled') !== status) return false;
-                if (fuelTypeId && data.fuelTypeId !== fuelTypeId) return false;
-                return true;
             });
 
             // Newest first
@@ -246,7 +263,7 @@
                     (hiddenFromCustomersHtml(data, bookingStations) ? '<br>' + hiddenFromCustomersHtml(data, bookingStations) : '') + '</td>' +
                     '<td>' + escapeHtml(data.fuelTypeName || '') + '</td>' +
                     '<td>' + distributionStatusBadge(data.status) + '</td>' +
-                    '<td>' + escapeHtml(data.registeredCount || 0) + ' / ' + escapeHtml(data.totalSpots || 0) + '</td>' +
+                    '<td>' + escapeHtml(data.registeredCount || 0) + ' / ' + escapeHtml(distributionRegistrationLimit(data)) + '</td>' +
                     '<td>' + escapeHtml(data.servedCount || 0) + '</td>' +
                     '<td>' + escapeHtml(data.quotaPerVisit || 0) + ' {{ trans("lang.liter") }}</td>' +
                     '<td>' + escapeHtml(data.capacityLitres || 0) + ' {{ trans("lang.liter") }}</td>' +
@@ -255,10 +272,13 @@
                     '</tr>';
             });
 
-            if (html === '') {
-                html = '<tr><td colspan="9" class="text-center">{{ trans("lang.no_distributions_found") }}</td></tr>';
+            if (more && paged) {
+                $('#distribution_list').append(html);
+            } else {
+                $('#distribution_list').html(html || '<tr><td colspan="9" class="text-center">{{ trans("lang.no_distributions_found") }}</td></tr>');
             }
-            $('#distribution_list').html(html);
+            lastListed = snapshot.docs[snapshot.docs.length - 1] || lastListed;
+            $('#distribution_more').toggleClass('d-none', !paged || snapshot.docs.length < DISTRIBUTION_PAGE_SIZE);
         } catch (error) {
             console.error(error);
             $('.error_top').removeClass('d-none').html('<p class="mb-0">' + escapeHtml(error.message) + '</p>');
@@ -266,9 +286,6 @@
 
         jQuery("#overlay").hide();
     }
-
-    // Scheduled to Distribution in progress; completed and cancelled ones are closed
-    var OPEN_DISTRIBUTION_STATUSES = ['scheduled', 'being_supplied', 'supplied', 'ready', 'in_progress'];
 
     /**
      * "Fuel Distribution Required!": every station with IsBooking on and no open distribution (the Owners list shows
@@ -279,7 +296,7 @@
         try {
             var loaded = await Promise.all([
                 loadBookingStations(),
-                database.collection('distributions').where('status', 'in', OPEN_DISTRIBUTION_STATUSES).get(),
+                database.collection('distributions').where('status', 'in', DISTRIBUTION_OPEN_STATUSES).get(),
                 database.collection('cities').get()
             ]);
             var bookingStations = loaded[0] || {};
@@ -346,7 +363,7 @@
                 var viewRoute = '{{ route("distributions.view", ":id") }}'.replace(':id', encodeURIComponent(data.id));
                 return '<li><span><a href="' + viewRoute + '"><strong>' + escapeHtml(data.stationName || '') + '</strong></a> &middot; ' +
                     escapeHtml(data.fuelTypeName || '') + ' &middot; ' +
-                    escapeHtml((data.registeredCount || 0) + ' / ' + (data.totalSpots || 0)) + ' {{ trans("lang.distribution_registered_short") }}' +
+                    escapeHtml((data.registeredCount || 0) + ' / ' + distributionRegistrationLimit(data)) + ' {{ trans("lang.distribution_registered_short") }}' +
                     (data.publishedAt ? ' &middot; <small>' + escapeHtml(formatFirestoreDate(data.publishedAt)) + '</small>' : '') +
                     (hiddenFromCustomersHtml(data, bookingStations) ? ' ' + hiddenFromCustomersHtml(data, bookingStations) : '') + '</span>' +
                     '<button type="button" class="btn btn-sm btn-success ml-2 distribution-start" data-id="' + escapeHtml(data.id) + '">' +

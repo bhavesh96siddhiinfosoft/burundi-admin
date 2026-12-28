@@ -8,6 +8,8 @@
 <script>
     var DISTRIBUTION_STATUS_ORDER = ['scheduled', 'being_supplied', 'supplied', 'ready', 'in_progress', 'completed'];
     var DISTRIBUTION_FINAL_STATUSES = ['completed', 'cancelled'];
+    // Scheduled to Distribution in progress; completed and cancelled ones are closed
+    var DISTRIBUTION_OPEN_STATUSES = ['scheduled', 'being_supplied', 'supplied', 'ready', 'in_progress'];
     var BOOKING_ACTIVE_STATUSES = ['registered', 'turn_approaching', 'called'];
     var DISTRIBUTION_ADMIN_ID = "{{ auth()->id() }}";
 
@@ -61,6 +63,12 @@
             type: 'booking_cancelled',
             title: 'Distribution cancelled',
             body: 'The distribution at @station has been cancelled.'
+        },
+        // A reopened distribution, with a type every app version already knows
+        resumed: {
+            type: 'booking_in_progress',
+            title: 'Distribution resumed',
+            body: '@station: distribution has resumed. Your booking is still valid.'
         },
         turn_approaching: {
             type: 'booking_turn_approaching',
@@ -170,14 +178,8 @@
 
         // F3: notify every active registration
         try {
-            var registrationsSnapshot = await database.collection('booking_registrations')
-                .where('distributionId', '==', distributionId)
-                .get();
-            var activeRegistrations = registrationsSnapshot.docs
-                .map(function (doc) { return doc.data(); })
-                .filter(function (registration) {
-                    return BOOKING_ACTIVE_STATUSES.indexOf(registration.status) !== -1;
-                });
+            var registrationsSnapshot = await activeRegistrationsQuery(distributionId).get();
+            var activeRegistrations = registrationsSnapshot.docs.map(function (doc) { return doc.data(); });
             summary.status = await sendBookingNotifications(activeRegistrations, distributionId,
                 BOOKING_PUSH_TEXTS[newStatus], distribution.stationName || '', summary.errors);
         } catch (error) {
@@ -196,6 +198,12 @@
         }
 
         return summary;
+    }
+
+    // The registrations of a distribution not served, cancelled or lapsed
+    function activeRegistrationsQuery(distributionId) {
+        return database.collection('booking_registrations').where('distributionId', '==', distributionId)
+            .where('status', 'in', BOOKING_ACTIVE_STATUSES);
     }
 
     // F4: the first <turnThreshold> customers still waiting are moved to turn_approaching and notified
@@ -220,15 +228,15 @@
             done[parseInt(position, 10)] = true;
         });
 
-        var nextPositions = [];
-        var positionCounter = parseInt(distribution.positionCounter, 10) || 0;
-        for (var position = 1; position <= positionCounter && nextPositions.length < threshold; position++) {
-            if (!done[position]) {
-                nextPositions.push(position);
-            }
-        }
-
+        // The numbers this distribution holds, not 1 to positionCounter: a station's distributions share one sequence
         var queue = distribution.queue || {};
+        var nextPositions = Object.keys(queue).map(function (position) {
+            return parseInt(position, 10);
+        }).filter(function (position) {
+            return position > 0 && !done[position];
+        }).sort(function (a, b) {
+            return a - b;
+        }).slice(0, threshold);
         var changed = await Promise.all(nextPositions.map(function (position) {
             var customerId = queue[String(position)];
             if (!customerId) {
