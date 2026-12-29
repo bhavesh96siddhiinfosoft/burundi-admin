@@ -414,43 +414,6 @@
                                     </div>
                                 </div>
                             </fieldset>
-
-                            <!-- SMS Settings (settings/sms_setting), read by the backend that sends the SMS -->
-                            <fieldset>
-
-                                <legend>
-                                    <i class="mr-3 mdi mdi-message-text"></i>{{ trans('lang.sms_settings') }}
-                                </legend>
-
-                                <div class="form-group row width-50">
-                                    <div class="form-check">
-                                        <input type="checkbox" id="sms_enabled">
-                                        <label class="col-3 control-label" for="sms_enabled">{{ trans('lang.sms_enabled') }}</label>
-                                    </div>
-                                    <div class="form-text pl-3 text-muted">
-                                        {{ trans('lang.sms_enabled_help') }}
-                                    </div>
-                                </div>
-                                <div class="form-group row width-50">
-                                    <label class="col-5 control-label">{{ trans('lang.sms_sender_id') }}</label>
-                                    <div class="col-7">
-                                        <input type="text" class="form-control" id="sms_sender_id" maxlength="16" autocomplete="off">
-                                        <div class="form-text text-muted">
-                                            {{ trans('lang.sms_sender_id_help') }}
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="form-group row width-50">
-                                    <label class="col-5 control-label">{{ trans('lang.sms_language') }}</label>
-                                    <div class="col-7">
-                                        <select class="form-control" id="sms_language">
-                                            <option value="fr">{{ trans('lang.sms_language_fr') }}</option>
-                                            <option value="en">{{ trans('lang.sms_language_en') }}</option>
-                                            <option value="ki">{{ trans('lang.sms_language_ki') }}</option>
-                                        </select>
-                                    </div>
-                                </div>
-                            </fieldset>
                         </div>
                     </div>
                     <div class="form-group col-12 text-center btm-btn">
@@ -479,7 +442,6 @@
             var versionRef = database.collection('settings').doc("update_app");
             var otherSettingsRef = database.collection('settings').doc("other_settings");
             var bookingSettingRef = database.collection('settings').doc("booking_setting");
-            var smsSettingRef = database.collection('settings').doc("sms_setting");
             var globalValueRef = database.collection('settings').doc("globalValue");
             var globalRef = database.collection('settings').doc("global");
 
@@ -488,7 +450,6 @@
             var loadedVersions = {};
             var loadedGlobalValue = {};
             var loadedMapKey = '';
-            var loadedSmsSetting = { enabled: false, senderId: '', language: 'fr' };
 
             // Defaults used by the customer and employee apps when settings/booking_setting is missing
             var bookingSettingDefaults = {
@@ -584,18 +545,6 @@
                     $("#booking_auto_complete").prop('checked', data.autoCompleteOnEmptyStock === true);
                 });
 
-                smsSettingRef.get().then(function(snapshot) {
-                    var data = snapshot.exists ? snapshot.data() : {};
-                    loadedSmsSetting = {
-                        enabled: data.enabled === true,
-                        senderId: data.senderId || '',
-                        language: ['fr', 'en', 'ki'].indexOf(data.language) !== -1 ? data.language : 'fr'
-                    };
-                    $("#sms_enabled").prop('checked', loadedSmsSetting.enabled);
-                    $("#sms_sender_id").val(loadedSmsSetting.senderId);
-                    $("#sms_language").val(loadedSmsSetting.language);
-                });
-
                 globalValueRef.get().then(function(snapshot) {
                     loadedGlobalValue = snapshot.exists ? snapshot.data() : {};
                     $("#customer_session_minutes").val(loadedGlobalValue.minutesOfCustAppSession > 0 ? loadedGlobalValue.minutesOfCustAppSession : 15);
@@ -620,7 +569,7 @@
                     var employee_app_version = $("#employee_app_version").val();
                     var employee_app_link = $("#employee_app_link").val();
                     var isAllowForAllPetrolPump = $("#allow_for_all_petrol_pump").is(":checked");
-                    var bookingSettingError = validateBookingSetting() || validateSmsSetting() || validateSessionAndVersions();
+                    var bookingSettingError = validateBookingSetting() || validateSessionAndVersions();
 
                     if (email == '') {
                         $(".error_top").show();
@@ -727,12 +676,6 @@
                             bookingExpiryHours: parseFloat($("#booking_expiry_hours").val()),
                             autoCompleteOnEmptyStock: $("#booking_auto_complete").is(':checked')
                         }, { merge: true });
-
-                        // Only when changed: no document until the admin sets the SMS up
-                        var smsSetting = enteredSmsSetting();
-                        if (JSON.stringify(smsSetting) !== JSON.stringify(loadedSmsSetting)) {
-                            await smsSettingRef.set(smsSetting, { merge: true });
-                        }
 
                         await database.collection('settings').doc("contactUs").update({
                             'email': email,
@@ -932,27 +875,6 @@
                 var bookingExpiryHours = $("#booking_expiry_hours").val();
                 if (bookingExpiryHours === '' || isNaN(bookingExpiryHours) || parseFloat(bookingExpiryHours) < 0 || parseFloat(bookingExpiryHours) > 720) {
                     return "{{ trans('lang.booking_expiry_hours_error') }}";
-                }
-                return '';
-            }
-
-            function enteredSmsSetting() {
-                return {
-                    enabled: $("#sms_enabled").is(':checked'),
-                    senderId: $("#sms_sender_id").val().trim(),
-                    language: $("#sms_language").val()
-                };
-            }
-
-            // Returns an error message, or '' when the SMS settings are valid
-            function validateSmsSetting() {
-                var setting = enteredSmsSetting();
-                if (setting.enabled && setting.senderId === '') {
-                    return "{{ trans('lang.sms_sender_id_error') }}";
-                }
-                // The networks' limit: 11 characters for a name; only a phone number may be longer
-                if (setting.senderId.length > 11 && !/^\+?\d{1,15}$/.test(setting.senderId)) {
-                    return "{{ trans('lang.sms_sender_id_length_error') }}";
                 }
                 return '';
             }

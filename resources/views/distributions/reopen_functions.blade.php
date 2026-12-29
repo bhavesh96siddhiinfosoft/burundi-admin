@@ -125,8 +125,9 @@
 
     /**
      * Completed (stock empty) back to In progress. The bookings are checked while the distribution is still closed, so
-     * a failure there leaves it closed and Reopen can run again; they are checked once more after it is open, for
-     * customers who booked elsewhere in between. Then the kept customers are told.
+     * a failure there leaves it closed and Reopen can run again. Once it is open the kept customers are told, and only
+     * then the bookings are checked once more, for customers who booked elsewhere in between: on an open distribution
+     * that check competes with the bookings and serves of the apps and can fail, and must not hold the notice back.
      * Returns { kept, errors }; throws when the distribution can't be reopened.
      */
     async function reopenDistribution(distributionId) {
@@ -162,7 +163,8 @@
                 reopenedAt: now,
                 reopenedBy: DISTRIBUTION_ADMIN_ID,
                 completedAt: firebase.firestore.FieldValue.delete(),
-                completedReason: firebase.firestore.FieldValue.delete()
+                completedReason: firebase.firestore.FieldValue.delete(),
+                resumedNotifiedAt: firebase.firestore.FieldValue.delete()
             };
             // The time it was closed doesn't count for the booking validity: with the old start, every booking of a
             // distribution started more than bookingExpiryHours ago would lapse as soon as it is reopened
@@ -176,14 +178,33 @@
 
         var summary = { kept: 0, errors: [] };
         try {
-            var kept = await keepOrCancelBookings(distributionId);
-            summary.kept = kept.length;
-            await sendBookingNotifications(kept, distributionId, BOOKING_PUSH_TEXTS.resumed, distribution.stationName || '', summary.errors);
+            summary.kept = await notifyDistributionResumed(distributionId, distribution.stationName || '', summary.errors);
+        } catch (error) {
+            console.error(error);
+            summary.errors.push(error.message);
+        }
+        try {
+            await keepOrCancelBookings(distributionId);
         } catch (error) {
             console.error(error);
             summary.errors.push(error.message);
         }
         return summary;
+    }
+
+    // Reopened, but the customers were not told (the page was closed, or the sending failed)
+    function distributionResumedNoticeMissing(data) {
+        return data.status === 'in_progress' && !!data.reopenedAt && !data.resumedNotifiedAt;
+    }
+
+    // "Distribution resumed" to every customer still booked; resumedNotifiedAt records that it was sent. Returns how many
+    async function notifyDistributionResumed(distributionId, stationName, errors) {
+        var registrations = (await activeRegistrationsQuery(distributionId).get()).docs.map(function (doc) { return doc.data(); });
+        await sendBookingNotifications(registrations, distributionId, BOOKING_PUSH_TEXTS.resumed, stationName, errors);
+        await database.collection('distributions').doc(distributionId).update({
+            resumedNotifiedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        return registrations.length;
     }
 
     // Has the customer booked somewhere else after this booking, and not cancelled it? Then they are served there, or were

@@ -133,6 +133,14 @@
                         <div id="dist_ran_out" class="alert alert-warning d-none">
                             <i class="fa fa-exclamation-triangle"></i> <span id="dist_ran_out_text"></span>
                         </div>
+                        <div id="dist_resumed_missing" class="alert alert-warning d-none">
+                            {{ trans('lang.distribution_resumed_missing') }}
+                            <div class="mt-2">
+                                <button type="button" class="btn btn-sm btn-primary" id="dist_resumed_btn">
+                                    <i class="fa fa-bell"></i> {{ trans('lang.distribution_resumed_btn') }}
+                                </button>
+                            </div>
+                        </div>
                         <div id="dist_stock_empty" class="alert alert-info d-none">
                             {{ trans('lang.distribution_stock_empty_note') }}
                         </div>
@@ -325,6 +333,7 @@
         });
 
         $('#dist_reopen_btn').on('click', runReopen);
+        $('#dist_resumed_btn').on('click', runResumedNotice);
         $('#dist_edit_save').on('click', saveDistributionEdit);
         refreshEditSpots = followFuelSpots({ capacity: '#edit_capacity_litres', quota: '#edit_quota_per_visit', spots: '#edit_total_spots', help: '#edit_fuel_spots' },
             function () { return currentDistribution ? parseInt(currentDistribution.registeredCount, 10) || 0 : 0; });
@@ -568,6 +577,35 @@
         }
     }
 
+    // The "Distribution resumed" notice a reopened distribution still owes its customers
+    async function runResumedNotice() {
+        if (statusChangeRunning || !currentDistribution || !distributionResumedNoticeMissing(currentDistribution) ||
+            !confirm("{{ trans('lang.distribution_resumed_confirm') }}")) {
+            return;
+        }
+        statusChangeRunning = true;
+        hideMessages();
+        $('#dist_resumed_btn').prop('disabled', true);
+        jQuery("#overlay").show();
+        try {
+            var errors = [];
+            var count = await notifyDistributionResumed(distributionId, currentDistribution.stationName || '', errors);
+            $('.success_top').removeClass('d-none').html('<p class="mb-0">' +
+                escapeHtml("{{ trans('lang.distribution_resumed_sent') }}".replace(':count', count)) + '</p>');
+            if (errors.length) {
+                showError("{{ trans('lang.distribution_resumed_errors') }} " + errors.join(', '));
+            }
+            window.scrollTo(0, 0);
+        } catch (error) {
+            console.error(error);
+            showError(error.message);
+        }
+        jQuery("#overlay").hide();
+        statusChangeRunning = false;
+        $('#dist_resumed_btn').prop('disabled', false);
+        renderDistribution(currentDistribution);
+    }
+
     // Booked today and litres served, as the apps count them; for bookings and serves of older app versions, which
     // don't count them, from the registrations below
     function renderCounters(data) {
@@ -636,6 +674,8 @@
         $('#dist_delete_btn').toggleClass('d-none', distributionCanCancel(status));
         // B2: the employee app completed it when it found the station's stock empty; Reopen when fuel was left
         $('#dist_stock_empty, #dist_reopen_btn').toggleClass('d-none', !distributionCanReopen(data));
+        // Not while Reopen itself is still sending it
+        $('#dist_resumed_missing').toggleClass('d-none', statusChangeRunning || !distributionResumedNoticeMissing(data));
         // The stock ran out and nothing was completed: the admin decides
         var ranOut = status === 'in_progress' && !!data.stockEmptyAt;
         $('#dist_ran_out_text').text(ranOut ? "{{ trans('lang.distribution_ran_out') }}".replace(':date', formatFirestoreDate(data.stockEmptyAt)) : '');
